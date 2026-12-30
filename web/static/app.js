@@ -120,7 +120,7 @@ function mdToHtml(src) {
     } else if (boldSec) html += `<div class="md-sec">${inline(boldSec[1])}</div>`;
     else if (q) {
       const play = /[a-z]/i.test(q[1]) && !/[一-鿿]/.test(q[1])
-        ? '<button class="ico example-play" data-tip="朗读这条例句" aria-label="朗读例句">🔊</button>' : '';
+        ? '<button class="ico example-play" data-tip="朗读这条例句" aria-label="朗读例句"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>' : '';
       html += '<blockquote><span>' + inline(q[1]) + '</span>' + play + '</blockquote>';
     }
     else html += `<p>${inline(line)}</p>`;
@@ -176,7 +176,12 @@ function msg(text) {
 /* ========== 导航 ========== */
 $$('.nav button').forEach((b) => {
   b.addEventListener('click', () => {
-    $$('.nav button').forEach((x) => x.classList.remove('on'));
+    $$('.nav button').forEach(x => {
+      x.classList.remove('on');
+      x.removeAttribute('aria-current');
+    });
+    b.setAttribute('aria-current', 'page');
+    b.blur();
     $$('.view').forEach((v) => v.classList.remove('on'));
     b.classList.add('on');
     $('#v-' + b.dataset.view).classList.add('on');
@@ -296,8 +301,8 @@ $('#p-go').addEventListener('click', correct);
 $('#p-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) correct();
 });
-$('#p-play-draft').addEventListener('click', (e) => speak($('#p-draft'), state.draft, e.target));
-$('#p-play-rev').addEventListener('click', (e) => speak($('#p-revised'), state.revised, e.target));
+$('#p-play-draft').addEventListener('click', (e) => speak($('#p-draft'), state.draft, e.currentTarget));
+$('#p-play-rev').addEventListener('click', (e) => speak($('#p-revised'), state.revised, e.currentTarget));
 
 $('#p-save').addEventListener('click', async (e) => {
   e.target.disabled = true;
@@ -740,6 +745,8 @@ async function analyzeWord(word) {
 
   wordState.body = await streamRound('词条解析', '/api/word/analyze', { word });
   if (!wordState.body) { $('#w-add').value = word; return; }
+  updateRecents(word);
+  layoutEntry($('#w-thread .md'));
   const st = (wordState.body.match(/★+☆*/) || [''])[0];   // 星级拎到卡头上，别埋在正文里
   $('#w-stars').textContent = st;
   $('.wcard').classList.add('ready');
@@ -755,7 +762,7 @@ function wordMsg(text) {
 bindSend('#w-add', '#w-go', analyzeWord);
 
 $('#w-play').addEventListener('click', (e) =>
-  speak($('#w-word'), wordState.word, e.target));
+  speak($('#w-word'), wordState.word, e.currentTarget));
 
 $('#w-cam').addEventListener('click', () => window.open(
   'https://dictionary.cambridge.org/dictionary/english-chinese-simplified/' +
@@ -764,6 +771,7 @@ $('#w-cam').addEventListener('click', () => window.open(
 $('#w-next').addEventListener('click', () => {
   wordSetStage(1);
   $('#w-next').classList.remove('pulse');
+  window.scrollTo({top:0});
   $('#w-add').value = '';
   $('#w-add').focus();
 });
@@ -1220,6 +1228,7 @@ async function showSavedWord(word) {
   // 已存的笔记也放进线索里当第一条，这样追问时它会自动收起
   const round = addRound('已存的笔记', '#w-thread');
   $('.md', round).innerHTML = mdToHtml(d.usage || '');
+  layoutEntry($('.md', round));
   // 只给追问，不给「总结」—— 这条笔记已经在生词本里了，没有新东西可存。
   // 等真的追问出新内容，savable 才加上（见 bindSend('#w-more') 那里）
   $('.wcard').classList.add('ready');
@@ -1273,7 +1282,7 @@ async function analyzeSentence(sentence) {
 bindSend('#s-input', '#s-go', analyzeSentence);
 
 $('#s-play').addEventListener('click', (e) =>
-  speak($('#s-sentence'), parseState.sentence, e.target));
+  speak($('#s-sentence'), parseState.sentence, e.currentTarget));
 
 // 追问不能复用 analyzeSentence —— 那会把标题栏的原句换成问题本身
 bindSend('#s-more', '#s-more-send', async (question) => {
@@ -1740,3 +1749,126 @@ async function refreshTotal() {
 }
 refreshTotal();
 refreshPracticeCount();
+
+/* 词典首页。首屏精选在本地展示，只有用户主动查询才请求模型。 */
+function updateRecents(word) {
+  const box = $('#recent-words');
+  let recent = [];
+  try {
+    const saved = JSON.parse(localStorage.getItem('sn-recent-words') || '[]');
+    if (Array.isArray(saved)) recent = saved.filter(x => typeof x === 'string');
+  } catch {}
+  if (word) {
+    recent = [word, ...recent.filter(x => x.toLowerCase() !== word.toLowerCase())].slice(0, 5);
+    try { localStorage.setItem('sn-recent-words', JSON.stringify(recent)); } catch {}
+  }
+  box.textContent = recent.length ? '最近查过' : '试试查询';
+  for (const term of recent.length ? recent : ['hold back', 'inhibit', 'setback']) {
+    const b = document.createElement('button');
+    b.textContent = term;
+    b.dataset.tip = '查询 ' + term;
+    b.onclick = () => {
+      if ($('#w-go').disabled || $('#w-more-send').disabled) return;
+      $('#w-add').value = term;
+      $('#w-go').click();
+    };
+    box.append(b);
+  }
+}
+
+// 只移动完整的小节，不切开例句、列表或表格，保留原始模型正文用于追问和存档。
+function layoutEntry(md) {
+  const blocks = [...md.children];
+  if (md.querySelector('table')) return;
+  const headings = blocks.filter(b => b.matches('.md-h,.md-sec'));
+  const firstTopic = headings.findIndex(h => /场景|近义|辨析|记忆|联想/.test(h.textContent));
+  // 右栏只收纳有清晰标题的延伸内容；所有义项、宽表格和原始顺序都保留。
+  if (firstTopic > 0 && headings.length - firstTopic >= 2 &&
+      headings.slice(firstTopic).every(h => h.textContent.length <= 16)) {
+    const start = blocks.indexOf(headings[firstTopic]);
+    const left = document.createElement('div'), right = document.createElement('div');
+    left.append(...blocks.slice(0, start));
+    const tabs = document.createElement('div');
+    tabs.className = 'entry-tabs';
+    right.append(tabs);
+    const topics = headings.slice(firstTopic);
+    topics.forEach((heading, i) => {
+      const button = document.createElement('button');
+      button.textContent = heading.textContent.replace(/^\d+[.、 ]*/, '');
+      button.dataset.tip = '查看' + button.textContent;
+      const panel = document.createElement('div');
+      panel.className = 'topic-body';
+      panel.append(...blocks.slice(blocks.indexOf(heading) + 1,
+        topics[i + 1] ? blocks.indexOf(topics[i + 1]) : blocks.length));
+      if (!panel.childElementCount) panel.append(heading);
+      tabs.append(button);
+      right.append(panel);
+      button.onclick = () => {
+        [...tabs.children].forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+        $$('.topic-body', right).forEach(p => { p.hidden = p !== panel; });
+        button.blur();
+      };
+    });
+    tabs.firstElementChild.click();
+    md.replaceChildren(left, right);
+    md.classList.add('spread');
+    return;
+  }
+  if (md.textContent.length < 180) return;
+  const total = md.textContent.length;
+  let split = 0, length = 0, best = 0.22;
+  for (const [index, block] of blocks.entries()) {
+    const distance = Math.abs(length / total - 0.5);
+    if (block.matches('.md-h,.md-sec') && distance < best) {
+      split = index;
+      best = distance;
+    }
+    length += block.textContent.length;
+  }
+  if (!split) return;
+  const left = document.createElement('div'), right = document.createElement('div');
+  left.append(...blocks.slice(0, split));
+  right.append(...blocks.slice(split));
+  md.replaceChildren(left, right);
+  md.classList.add('spread');
+}
+
+$('#book-link').onclick = () => {
+  $('.nav [data-view=word]').click();
+  if (!$('#w-section').classList.contains('open')) $('#w-book').click();
+  $('#w-section').scrollIntoView({block:'start', behavior:'smooth'});
+};
+const featureTabs = $$('.entry-tabs button');
+const featureNotes = $$('.notes-col p');
+featureTabs.forEach((button, i) => {
+  button.onclick = () => {
+    featureTabs.forEach((b, j) => {
+      b.setAttribute('aria-pressed', String(i === j));
+      featureNotes[j].hidden = i !== j;
+    });
+    button.blur();
+  };
+});
+const featuredNote = [
+  '短语动词 · 忍住，克制', $('.gloss').textContent,
+  '> ' + $('.example-line span').textContent, '我努力忍住没笑。', $('.pairs').textContent,
+  ...featureNotes.map((p, i) => '**' + featureTabs[i].textContent + '**\n' + p.textContent)
+].join('\n\n');
+$('#feature-play').onclick = e => speak($('.featured h1'), 'hold back', e.currentTarget);
+$('#feature-save').onclick = async e => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  const result = await post('/api/word/save', {word:'hold back', usage:featuredNote, only_new:true});
+  b.disabled = false;
+  if (!result.ok) return toast(result.msg);
+  toast(result.action === 'exists' ? '已在生词本，保留原笔记' : '已收入生词本');
+  afterWordSaved();
+};
+$('#feature-more').onclick = () => {
+  const dialog = blankDialog([{role:'user', content:'hold back'}, {role:'assistant', content:featuredNote}]);
+  if (!openDialog(dialog, '')) return;
+  $('.nav [data-view=chat]').click();
+  $('#c-input').focus();
+};
+updateRecents();
+refreshWordCount();

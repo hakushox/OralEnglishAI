@@ -9,12 +9,16 @@
 <body>
 <div class="shell">
 
-  <nav class="nav">
-    <button data-view="practice" class="on" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案">表达批改</button>
-    <button data-view="word" data-tip="查单词或短语的地道用法和例句，加进生词本，还能出题自测">单词</button>
-    <button data-view="parse" data-tip="拆解复杂句子的结构，弄懂它为什么这么写，可存成复习笔记">长难句</button>
-    <button data-view="chat" data-tip="中英文混合提问，结合上下文辨析、批改或解释">英语答疑</button>
-    <button data-view="archive" class="spacer" data-tip="你积累的全部记录。可以让模型分析你反复出现的语法习惯">档案 <span id="arc-count">—</span></button>
+  <header class="mast">
+    <strong><span aria-hidden="true">✳</span> SpeakNatural</strong>
+    <button id="book-link" data-tip="打开单词页并展开我的生词本"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 3H19V21L12 16L5 21Z"/></svg>我的生词本</button>
+  </header>
+  <nav class="nav" aria-label="主要模块">
+    <button class="on" aria-current="page" data-view="word" data-tip="查单词或短语的地道用法和例句，加进生词本，还能出题自测"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5V20Q7 18 12 21Q17 18 22 20V5Q17 3 12 6V21"/></svg>单词</button>
+    <button data-view="chat" data-tip="中英文混合提问，结合上下文辨析、批改或解释"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16H3V4H18V15H9L4 19V16M12 19H16L20 22V19H22V9"/></svg>英语答疑</button>
+    <button data-view="practice" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5L19 9M4 20L9 19L22 6L18 2L5 15Z M13 21H22"/></svg>表达批改</button>
+    <button data-view="parse" data-tip="拆解复杂句子的结构，弄懂它为什么这么写，可存成复习笔记"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3H15V8H9Z M12 8V12H5V16 M12 12H19V16 M2 16H8V21H2Z M16 16H22V21H16Z"/></svg>长难句</button>
+    <button data-view="archive" data-tip="你积累的全部记录。可以让模型分析你反复出现的语法习惯"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4H22V9H2Z M4 9V21H20V9 M10 13H14"/></svg>档案 <span id="arc-count">—</span></button>
   </nav>
 
   <!-- 环境提示条：语音模型在下载 / 没装 ollama。没话说时完全不占位置 -->
@@ -23,7 +27,7 @@
   <!-- ==================== 练习 ====================
        递进式：data-stage 控制阶段，交互项靠"浮现"而不是常驻按钮。
        .field 是通用的「输入框 + 内嵌麦克风」组件，别的模块也用它。 -->
-  <section class="view on" id="v-practice">
+  <section class="view" id="v-practice">
     <div class="stage" id="p-stage" data-stage="1">
 
       <!-- ① 输入 -->
@@ -37,7 +41,7 @@
         </div>
         <div class="field">
           <textarea id="p-input" rows="3" placeholder="写下英文原句或段落，也可以点麦克风说"></textarea>
-          <button class="mic-btn" data-mic="#p-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
+          <button class="mic-btn" data-mic="#p-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
           <div class="wave" data-wave></div>
         </div>
         <div class="row" style="margin-top:12px">
@@ -51,17 +55,17 @@
         <div class="label">原句</div>
         <div class="line">
           <span class="draft en" id="p-draft"></span>
-          <button class="ico" id="p-play-draft" aria-label="朗读原句" data-tip="朗读原句">🔊</button>
+          <button class="ico" id="p-play-draft" aria-label="朗读原句" data-tip="朗读原句"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>
         </div>
         <div class="label" id="min-title">最小修改</div>
         <div class="line">
           <span class="revised en" id="p-min"></span>
-          <button class="ico" id="p-play-min" aria-label="朗读最小修改版" data-tip="只听必要改动后的句子">🔊</button>
+          <button class="ico" id="p-play-min" aria-label="朗读最小修改版" data-tip="只听必要改动后的句子"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>
         </div>
         <div class="label acc" id="natural-title">地道版</div>
         <div class="line">
           <span class="revised en" id="p-revised"></span>
-          <button class="ico" id="p-play-rev" aria-label="朗读地道版" data-tip="朗读地道版">🔊</button>
+          <button class="ico" id="p-play-rev" aria-label="朗读地道版" data-tip="朗读地道版"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>
         </div>
       </div>
 
@@ -79,7 +83,7 @@
         <div class="inrow">
           <div class="field single">
             <input type="text" id="p-why-input" placeholder="还有什么不解？">
-            <button class="mic-btn" data-mic="#p-why-input" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
+            <button class="mic-btn" data-mic="#p-why-input" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
             <div class="wave" data-wave></div>
           </div>
           <button class="pill acc" id="p-why-send" data-tip="结合前面的批改继续问">追问</button>
@@ -131,28 +135,57 @@
   <!-- ==================== 单词 ====================
        层级：.hero（输入）+ 单词卡 = 主区；.section（生词本）= 次级板块。
        这套 .hero / .section 是给所有模块用的通用规范，别各写一套。 -->
-  <section class="view" id="v-word">
+  <section class="view on" id="v-word">
     <div class="stage" id="w-stage" data-stage="1">
 
       <!-- 主区：输入 -->
       <div class="hero">
-        <div class="hero-label">查单词或短语</div>
+
         <div class="inrow">
           <div class="field single">
-            <input type="text" id="w-add" placeholder="输入单词或短语，回车查询">
-            <button class="mic-btn" data-mic="#w-add" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
+            <svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M19 11A8 8 0 1 1 3 11A8 8 0 1 1 19 11M17 17L22 22"/></svg><input type="text" id="w-add" aria-label="查单词或短语" placeholder="查单词、短语或近义词" autofocus>
+            <button class="mic-btn" data-mic="#w-add" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
             <div class="wave" data-wave></div>
           </div>
-          <button class="pill acc hero-btn" id="w-go" data-tip="查这个词的音标、释义、搭配、用法提示和近义词辨析">查询</button>
+          <button class="pill acc hero-btn" id="w-go" data-tip="查这个词的音标、释义、搭配、用法提示和近义词辨析">查询 ↵</button>
         </div>
-        <div class="st1 hint" style="margin-top:12px">看用法、辨近义词，也可以写一句话试试。释义由模型提供，可打开剑桥词典核对。</div>
+        <div id="recent-words"></div>
       </div>
+
+      <article class="st1 featured">
+        <div class="entry-line">
+          <h1 class="en">hold back</h1>
+          <button id="feature-play" data-tip="朗读短语 hold back"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg>美音</button>
+          <button id="feature-save" data-tip="保存这篇精选笔记，不覆盖已有记录">＋ 收入生词本</button>
+        </div>
+        <div class="meaning"><span>短语动词</span><strong>忍住，克制</strong>日常口语 · 写作</div>
+        <div class="gloss en">to stop yourself from showing what you feel</div>
+        <div class="spread">
+          <div class="example-col">
+            <h2>语境例句</h2>
+            <div class="example-line"><span class="en">I tried to <em>hold back</em> a laugh.</span><button class="example-play ico" aria-label="朗读例句" data-tip="听这句英文"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button></div>
+            <div>我努力忍住没笑。</div>
+            <div class="pairs en">hold back tears　/　hold back a smile</div>
+          </div>
+          <div class="notes-col">
+            <div class="entry-tabs">
+              <button aria-pressed="true" data-tip="看日常对话中怎么用">使用场景</button>
+              <button aria-pressed="false" data-tip="对比 suppress 的语感">近义辨析</button>
+              <button aria-pressed="false" data-tip="用画面记住这个短语">记忆技巧</button>
+            </div>
+            <p>笑意已经上来了，你却努力忍住。这里的 <i>hold back</i> 表示控制住快要流露的感情，也可以用来说忍住眼泪。</p>
+            <p hidden><i>hold back a laugh</i> 和 <i>suppress a laugh</i> 都能表示“忍住笑”。前者更口语化，后者强调主动压下笑意，常见于叙述。</p>
+            <p hidden>想象一道闸门挡住水流。笑声、眼泪，甚至一句快要脱口而出的话，都可以是你努力挡住的东西。</p>
+          </div>
+        </div>
+        <div class="feature-foot"><span>精选词条</span><button class="pill" id="feature-more" data-tip="带着这篇笔记继续讨论或造句">继续追问或造句 ↗</button></div>
+      </article>
 
       <!-- 主区：单词卡 -->
       <div class="st2up wcard">
         <div class="wcard-head">
           <span class="wcard-word en" id="w-word"></span>
-          <button class="ico" id="w-play" aria-label="朗读这个词" data-tip="朗读这个词">🔊</button>
+          <button class="ico" id="w-play" aria-label="朗读这个词" data-tip="朗读这个词"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>
           <span class="stars" id="w-stars" title="地道/高级程度"></span>
           <span class="wcard-badge" id="w-badge"></span>
           <button class="pill ghost" id="w-cam" data-tip="打开剑桥词典网页核对原始词条">剑桥词典 ↗</button>
@@ -170,7 +203,7 @@
           <div class="inrow" style="margin-top:14px">
             <div class="field single">
               <input type="text" id="w-more" placeholder="关于这个词还有什么不解？">
-              <button class="mic-btn" data-mic="#w-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
+              <button class="mic-btn" data-mic="#w-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="w-more-send" data-tip="基于上面的解析继续问，只答你问的这一点">追问</button>
@@ -201,7 +234,7 @@
             <div class="field single">
               <input type="text" id="q-answer" placeholder="写下你的答案，回车提交">
               <button class="mic-btn" data-mic="#q-answer" data-lang="en"
-                      aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
+                      aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="q-submit" data-tip="提交这一题的答案">提交</button>
@@ -250,7 +283,7 @@
         <div class="inrow">
           <div class="field">
             <textarea id="s-input" rows="2" placeholder="贴一句想拆解的句子，⌘ / Ctrl + Enter 提交"></textarea>
-            <button class="mic-btn" data-mic="#s-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
+            <button class="mic-btn" data-mic="#s-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
             <div class="wave" data-wave></div>
           </div>
           <button class="pill acc hero-btn" id="s-go" data-tip="拆解句子结构：主干、从句、难点，必要时给同类句型举例">分析</button>
@@ -261,14 +294,14 @@
       <div class="st2up">
         <div class="line" style="margin-bottom:10px">
           <span class="en" id="s-sentence" style="font-size:19px;line-height:1.65"></span>
-          <button class="ico" id="s-play" aria-label="朗读这句" data-tip="朗读这句">🔊</button>
+          <button class="ico" id="s-play" aria-label="朗读这句" data-tip="朗读这句"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9H7L12 5V19L7 15H3Z M16 8Q19 12 16 16 M19 5Q25 12 19 19"/></svg></button>
         </div>
         <div class="thread" id="s-thread"></div>
         <div class="s-ready">
           <div class="inrow" style="margin-top:14px">
             <div class="field single">
               <input type="text" id="s-more" placeholder="还有什么不解？">
-              <button class="mic-btn" data-mic="#s-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
+              <button class="mic-btn" data-mic="#s-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="s-more-send" data-tip="基于上面的分析继续问">追问</button>
@@ -328,7 +361,7 @@
           <div class="compose">
             <div class="field">
               <textarea rows="2" id="c-input" placeholder="贴英文原句，中文补充你想问的地方…" aria-label="输入问题"></textarea>
-              <button class="mic-btn" data-mic="#c-input" data-lang="zh" aria-label="语音输入" data-tip="录音追加提问，转写后可以编辑">🎙</button>
+              <button class="mic-btn" data-mic="#c-input" data-lang="zh" aria-label="语音输入" data-tip="录音追加提问，转写后可以编辑"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5A3 3 0 0 1 15 5V12A3 3 0 0 1 9 12Z M5 11A7 7 0 0 0 19 11M12 18V22"/></svg></button>
               <div class="wave" data-wave></div>
             </div>
             <div class="row">
