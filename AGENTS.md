@@ -7,6 +7,8 @@
 
 ## 现在的状态
 
+- 发行构建在隔离的干净源码目录执行。Mac 使用占位 API_KEY.py 和 build_web.py --mac-installer，输出 Apple Silicon DMG。Windows 通过 build_web.py --windows-installer 调用 uv 和 NSIS，集成经校验的官方 Python 3.13 嵌入版和 x64 依赖。安装器名称与 web/updates.py 对应。端到端测试见 web/test_release.py 与 .github/check-package.cjs。
+
 - v2.0.0 按用户授权修改 run_web.py、build_web.py 和 web/。同一用户同一端口配置只启动一个进程，设置页可退出。版本与启动时间在页脚。设置可连接 Ollama、跳官网、确认下载 qwen3.5:4b。未配置密钥的发行版跳过占位云端。
 - web/updates.py 按程序内版本检查 GitHub 正式版，安装版启动自动检查，用户确认才下载。核对仓库、版本、系统、大小及 SHA-256 后交给系统安装器，源码版用 Git 更新。v1.3.8 旧更新器只认 ZIP，需手动安装一次，原学习数据目录沿用。
 
@@ -94,7 +96,7 @@
 而那串 `--collect-all` 抄成两份迟早对不上。
 
 入口换成了 `run_web.py`。macOS 上打包会顺带生成 **`dist/SpeakNatural.app`** ——
-用户要的是能双击的东西，不是一个文件夹，CI 打的 mac 包也是它。
+用户要的是能双击的东西，不是一个文件夹，CI 的 DMG 内也是它。
 
 **两个 .app 壳，别搞混**：`dist/SpeakNatural.app` 是 `build_web.py:make_bundle()`
 现生成的（Info.plist + 一个 `open -a Terminal` 的启动脚本），CI 和本机出的包因此一致；
@@ -119,9 +121,7 @@ onnxruntime VAD）/ 本地 ollama 纠正 / 云端 groq 追问。
 
 **CI 出包**（`.github/workflows/build.yml`）
 
-手动触发、推到 master、或推 `v` 开头的 tag（最后一种顺便建 Release）。矩阵是
-macOS-AppleSilicon + Windows-x64 两个平台，各出一个 zip。**已经跑通**：
-mac 75M / 1分14秒，Windows 104M / 1分57秒。
+手动触发、推到 master、或推 `v` 开头的 tag（最后一种顺便建 Release）。v2 矩阵生成 macOS ARM64 DMG 与 Windows x64 EXE，再到 Windows 11 ARM64 安装相同 EXE。
 
 （push 到 master 也触发是调试期临时开的，稳定后把 workflow 里 `branches: [master]`
 那两行删掉，省得每次 push 都空跑。）
@@ -136,8 +136,7 @@ mac 75M / 1分14秒，Windows 104M / 1分57秒。
 - **`API_KEY.py` 没进 git，但 `review.py` 顶层 import 它**，所以 CI 要现造一个。
   默认写占位串 —— 发出去的包里没有真 key。占位串**不能是空字符串**，
   OpenAI 客户端见到空 key 会在构造时直接抛异常，包就起不来了。
-- mac 的 zip 用 `ditto -c -k --keepParent`，不用 `zip` —— 后者丢符号链接和可执行位，
-  用户解压出来点不开。
+- Mac DMG 使用 `ditto` 按原权限和符号链接复制，再用 `hdiutil verify` 校验。
 - `requirements-web.txt` 现在是**完整**的运行时依赖清单（CI 只装这一份），
   加了新的第三方 import 记得同步进去。
 

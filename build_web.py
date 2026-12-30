@@ -13,11 +13,17 @@ SpeakNatural 浏览器版打包脚本（macOS / Windows 通用）。
 """
 
 import os
+import hashlib
+import tempfile
+import urllib.request
+import zipfile
 import plistlib
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+from web.version import VERSION
 
 ROOT = Path(__file__).resolve().parent
 NAME = 'SpeakNatural'
@@ -101,7 +107,7 @@ def make_bundle(built):
     shutil.copy2(ROOT / 'images' / 'icon.icns', res / 'icon.icns')
     (res / NAME / NAME).chmod(0o755)
 
-    version = os.environ.get('SPEAKNATURAL_VERSION', '0.0.0').lstrip('v')
+    version = VERSION
     with open(app / 'Contents' / 'Info.plist', 'wb') as f:
         plistlib.dump({
             'CFBundleName': NAME,
@@ -139,9 +145,71 @@ def into_app(built):
     print(f'✅ 已写入 {res.parent.parent.name}（双击即启动浏览器版）')
 
 
+def windows_installer():
+    """使用官方嵌入版和 Windows 原生依赖，允许在非 Windows 主机制作相同安装器。"""
+    digest = '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
+    name = f'{NAME}-v{VERSION}-Windows-x64.exe'
+    (ROOT / 'dist').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        out = stage / 'payload'
+        archive = stage / 'python.zip'
+        url = 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip'
+        if os.getenv('SN_PYTHON_ZIP'):
+            shutil.copyfile(os.environ['SN_PYTHON_ZIP'], archive)
+        else:
+            urllib.request.urlretrieve(url, archive)
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+            raise ValueError('嵌入式运行时校验失败')
+        with zipfile.ZipFile(archive) as source:
+            source.extractall(out)
+        (out / 'python313._pth').write_text('python313.zip\n.\npackages\nimport site\n', encoding='ascii')
+        (out / 'SpeakNatural.install').write_text(VERSION, encoding='ascii')
+        subprocess.run(['uv', 'pip', 'install', '--target', str(out / 'packages'),
+                        '--python-platform', 'x86_64-pc-windows-msvc', '--python-version', '3.13',
+                        '--only-binary', ':all:', '-r', str(ROOT / 'requirements-web.txt')], check=True)
+        for file in ('run_web.py', 'ollama_setup.py', 'review.py', 'save_path.py', 'images/icon.ico'):
+            shutil.copy2(ROOT / file, out)
+        shutil.copytree(ROOT / 'web', out / 'web',
+                        ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc', '.DS_Store'))
+        keys = ('GROQ_API_KEY', 'CEREBRAS_API_KEY', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_ACCOUNT_ID')
+        (out / 'API_KEY.py').write_text(''.join(f"{k} = 'PLACEHOLDER-NO-CLOUD-KEY'\n" for k in keys),
+                                        encoding='ascii')
+        shutil.copy2(ROOT / '.github/windows.nsi', stage)
+        flag = '/' if os.name == 'nt' else '-'
+        subprocess.run(['makensis', flag + 'INPUTCHARSET', 'UTF8', flag + 'DVERSION=' + VERSION,
+                        'windows.nsi'], cwd=stage, check=True)
+        shutil.copy2(stage / name, ROOT / 'dist' / name)
+
+
+def mac_installer(app):
+    """保留应用签名、权限和符号链接，提供拖入应用程序文件夹的安装入口。"""
+    target = ROOT / 'dist' / f'{NAME}-v{VERSION}-macOS-arm64.dmg'
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(['ditto', str(app), str(Path(tmp) / app.name)], check=True)
+        (Path(tmp) / 'Applications').symlink_to('/Applications')
+        subprocess.run(['hdiutil', 'create', '-ov', '-volname', NAME, '-srcfolder', tmp,
+                        '-format', 'UDZO', str(target)], check=True)
+        subprocess.run(['hdiutil', 'verify', str(target)], check=True)
+
+
 if __name__ == '__main__':
+    if '--windows-installer' in sys.argv:
+        windows_installer()
+        sys.exit(0)
+    if '--mac-installer' in sys.argv:
+        import platform
+        if sys.platform != 'darwin' or platform.machine() != 'arm64':
+            sys.exit('请使用 Apple Silicon 构建 Mac 安装包')
+        # 禁止将开发者的密钥编入公开安装包。
+        from API_KEY import GROQ_API_KEY, CEREBRAS_API_KEY, CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID
+        if any(key != 'PLACEHOLDER-NO-CLOUD-KEY' for key in
+               (GROQ_API_KEY, CEREBRAS_API_KEY, CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID)):
+            sys.exit('请在隔离的发行目录使用占位密钥构建')
     built = build()
     if sys.platform == 'darwin':
-        make_bundle(built)          # 用户要的是能双击的东西，不是一个文件夹
+        app = make_bundle(built)
+        if '--mac-installer' in sys.argv:
+            mac_installer(app)
         if '--app' in sys.argv:
             into_app(built)         # 另外再写进仓库里那个手工 AppleScript 壳

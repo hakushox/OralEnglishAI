@@ -4,8 +4,10 @@ const {resolve} = require('node:path');
 const {setTimeout: sleep} = require('node:timers/promises');
 
 async function check() {
-  const executable = process.platform === 'win32' ? 'SpeakNatural.exe' : 'SpeakNatural';
-  const app = spawn(resolve('dist', 'SpeakNatural', executable), [], {
+  const win = process.platform === 'win32';
+  const executable = win ? resolve(process.env.SN_INSTALL_DIR, 'python.exe') : resolve('dist/SpeakNatural/SpeakNatural');
+  const args = win ? ['-B', resolve(process.env.SN_INSTALL_DIR, 'run_web.py')] : [];
+  const app = spawn(executable, args, {
     stdio: 'inherit',
     env: {...process.env, SPEAKNATURAL_PORT:'8790', BROWSER:'true', HF_HUB_OFFLINE:'1'}
   });
@@ -26,6 +28,9 @@ async function check() {
         if (!body.length) throw Error('内容为空 ' + path);
         if (path.startsWith('/api/') && !Array.isArray(JSON.parse(body))) throw Error('档案异常');
       }
+      const runtime = await (await fetch(base + '/api/runtime')).json();
+      const env = await (await fetch(base + '/api/env')).json();
+      if (!runtime.installed || env.stt.phase !== 'idle') throw Error('版本标识或语音初始状态异常');
       console.log('打包程序的首页、静态资源和档案接口均可用');
       return;
     }

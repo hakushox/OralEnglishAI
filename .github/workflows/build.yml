@@ -1,11 +1,4 @@
-# 打包浏览器版，出各平台的 zip。
-#
-# 触发：手动（Actions 页面点 Run workflow）或推 v 开头的 tag（顺便建 Release）。
-# 不挂在每次 push 上 —— 一次构建十几分钟，平时改代码用不着。
-#
-# **为什么没有 Intel Mac**：faster-whisper 硬依赖 onnxruntime>=1.14，
-# 而 onnxruntime 从 1.10 起就不再发 macOS x86_64 轮子了（最后一个是 1.9.0，2021 年）。
-# Intel Mac 要么放弃本地语音识别，要么自己编译 onnxruntime，都不划算。
+# 浏览器版分发安装包，标签触发正式发布。
 name: 打包
 
 on:
@@ -17,7 +10,7 @@ on:
     branches: [master]
 
 permissions:
-  contents: write        # 打 tag 时要建 Release
+  contents: read
 
 # Windows 的 Python 默认按系统代码页读写文件和输出，而这个项目从注释到提示全是中文，
 # 不开 UTF-8 模式，写 API_KEY.py 和 print 中文都会抛 UnicodeEncodeError（第 1 次 CI 就是这么挂的）。
@@ -58,32 +51,45 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-web.txt pyinstaller==6.21.0
 
-      - name: 回归测试
-        run: python -B -m unittest web.test_learning
+      - name: 回归测试及版本核对
+        shell: python
+        run: |
+          import os, subprocess, sys
+          sys.path.insert(0, os.getcwd())
+          from web.version import VERSION
+          if os.environ['GITHUB_REF_TYPE'] == 'tag':
+              assert os.environ['GITHUB_REF_NAME'] == 'v' + VERSION
+          subprocess.run([sys.executable, '-B', '-m', 'unittest', 'web.test_learning', 'web.test_release'], check=True)
 
-      - name: 打包
-        env:
-          SPEAKNATURAL_VERSION: ${{ github.ref_name }}   # tag 时写进 .app 的版本号
-        run: python build_web.py
+      - name: 制作 Mac 磁盘映像
+        if: runner.os == 'macOS'
+        run: python build_web.py --mac-installer
 
-      - name: 启动打包程序并检查接口
+      - name: 制作 Windows 安装包
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install uv
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+            $env:Path += ";${env:ProgramFiles(x86)}\NSIS"
+          }
+          python build_web.py --windows-installer
+
+      - name: 验证 Mac 程序启动
+        if: runner.os == 'macOS'
         run: node .github/check-package.cjs
 
-      # zip 必须保住可执行位和符号链接，所以 macOS 用 ditto 而不是 zip
-      # 打的是 dist/SpeakNatural.app（build_web.py 在 macOS 上顺带生成的），
-      # 不是那个文件夹 —— 用户要的是能双击的东西
-      - name: 压缩（macOS）
-        if: runner.os == 'macOS'
-        run: ditto -c -k --keepParent dist/SpeakNatural.app SpeakNatural-${{ matrix.label }}.zip
-
-      - name: 压缩（Windows）
+      - name: 安装并验证 Windows 程序
         if: runner.os == 'Windows'
-        run: Compress-Archive -Path dist/SpeakNatural -DestinationPath SpeakNatural-${{ matrix.label }}.zip
+        run: ./.github/check-windows.ps1
 
       - uses: actions/upload-artifact@v4
         with:
           name: SpeakNatural-${{ matrix.label }}
-          path: SpeakNatural-${{ matrix.label }}.zip
+          path: |
+            dist/SpeakNatural-v*.exe
+            dist/SpeakNatural-v*.dmg
+          if-no-files-found: error
           retention-days: 14
 
   windows-arm:
@@ -95,26 +101,26 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: SpeakNatural-Windows-x64
-      - name: 解压并运行 Windows x64 程序
-        run: |
-          Expand-Archive -Path SpeakNatural-Windows-x64.zip -DestinationPath dist
-          node .github/check-package.cjs
+          path: dist
+      - name: 安装并启动同一份 Windows x64 程序
+        run: ./.github/check-windows.ps1
 
   release:
+    permissions:
+      contents: write
     needs: [build, windows-arm]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: packages
           merge-multiple: true
-      - name: 建 Release
+      - name: 发布两种安装包及校验清单
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" packages/*.zip \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "${GITHUB_REF_NAME}" \
-            --notes "首次打开要去 系统设置 → 隐私与安全性 放行（没有做代码签名）。
-          第一次录音会下载约 1.5G 的语音模型，界面顶部有进度条。"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
+          (cd packages && sha256sum *.exe *.dmg > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --notes-file .github/installation.md
