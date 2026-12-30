@@ -71,7 +71,7 @@ body {
 .shell { max-width: 1120px; margin: 0 auto; padding: 0 min(5%, 54px) 80px; }
 .glyph { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.7;
   stroke-linejoin: round; stroke-linecap: round; flex: none; vertical-align: middle; pointer-events: none; }
-.mast, .mast strong, .nav button, #book-link, #feature-play { display: flex; align-items: center; gap: 9px; }
+.mast, .mast strong, .nav button, #book-link { display: flex; align-items: center; gap: 9px; }
 .mast { justify-content: space-between; border-bottom: 2px solid var(--text); padding: 17px 0 14px; }
 .mast strong { font: bold 24px var(--serif); letter-spacing: -1px; }
 .monogram { width:34px; height:34px; }
@@ -732,16 +732,11 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
   padding-top: 9px; border-top: 0.5px solid var(--border);
 }
 
-/* 正文默认收起约两行，点整张卡片展开。
-   用 max-height 而不是 -webkit-line-clamp —— 正文是渲染后的 markdown，
-   里面有 <p>/<ul>/<table> 这些块级元素，line-clamp 对它们不生效。 */
+.arc-card:not(.open) .arc-body, .arc-card.open .excerpt { display:none; }
 .arc-body {
-  font-size: 13px; color: var(--text-3); line-height: 1.65;
-  margin-top: 8px; padding-top: 8px; border-top: 0.5px solid var(--border);
-  max-height: 44px; overflow: hidden;
-  transition: max-height 0.35s var(--ease);
+  font-size: 15px; color: var(--text-2); line-height: 1.75; overflow:auto;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
 }
-.arc-card.open .arc-body { max-height: 2000px; }
 .arc-card.expandable { cursor: pointer; transition: background 0.15s var(--ease); }
 .arc-card.expandable:hover { background: var(--surface-2); }
 .arc-head .chev {
@@ -935,10 +930,9 @@ button[aria-busy=true] { color: var(--accent); }
 #recent-words { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; margin: 9px 0 22px; color: var(--text-4); font-size: 13px; }
 #recent-words button { font: 17px var(--serif); overflow-wrap: anywhere; }
 #recent-words button:hover, .featured button:hover, #book-link:hover { color: var(--accent); }
-.entry-line, .meaning, .entry-tabs, .feature-foot { display:flex; align-items:center; flex-wrap:wrap; gap: 16px; }
+.entry-line, .meaning, .entry-tabs { display:flex; align-items:center; flex-wrap:wrap; gap: 16px; }
 .entry-line h1, .wcard-word { font: italic clamp(38px,5vw,56px)/1.15 var(--serif); letter-spacing:-.04em; margin:0; overflow-wrap:anywhere; }
 .wcard-head { align-items:center; }
-#feature-save { margin-left:auto; color:var(--accent); }
 .meaning { margin:14px 0 4px; color:var(--text-3); }
 .meaning span { font-size:13px; padding:2px 8px; border-radius:4px; color:var(--accent); background:var(--accent-bg); }
 .meaning strong { font:600 21px var(--font);color:var(--text); }
@@ -959,9 +953,6 @@ button[aria-busy=true] { color: var(--accent); }
 .example-line em { color:var(--accent); }
 .example-line button { margin-left:8px; }
 .pairs { font:italic 17px/1.6 var(--serif); margin-top:14px; }
-.feature-foot { border-top:1px solid var(--border); padding-top:14px; justify-content:space-between; font-size:13px; color:var(--text-4); }
-#feature-more { padding:9px 16px; background:var(--accent-bg); color:var(--accent); border-radius:7px; font-size:15px; }
-#feature-more:hover { background:var(--accent-bg-2); }
 .md, .ask-answer, .ask-user { font-size:16px; line-height:1.8; }
 .md-h, .md-sec { font-size:17px; font-weight:600; }
 .md table { font-size:15px; }
@@ -999,7 +990,6 @@ button[aria-busy=true] { color: var(--accent); }
   #recent-words {gap:4px 12px;}
   .entry-line,.meaning {gap:9px;}
   .entry-line h1 {font-size:34px;}
-  #feature-save,#feature-play {font-size:13px;}
   .meaning {font-size:13px;}
   .notes-col p {font-size:16px;}
   .entry-tabs button {font-size:15px;}
@@ -1011,3 +1001,33 @@ button[aria-busy=true] { color: var(--accent); }
   color:var(--text-4); overflow-wrap:anywhere; }
 #c-bubbles .origin { flex:1 1 auto; align-self:center; margin-top:0; }
 #p-src {margin:0 0 12px;}
+
+/* 本机回顾和档案 */
+.memory { margin:24px 0; padding:clamp(16px, 2vw, 28px); border:1px solid var(--border);
+  background:var(--surface); border-radius:16px; line-height:1.75; color:var(--text-2); overflow-wrap:anywhere; }
+.memory:empty { display:none; }
+.memory .row { margin-bottom:12px; color:var(--text-3); }
+.memory .shuffle { margin-left:auto; }
+.memory h1, .memory .arc-new { color:var(--text); }
+.memory .arc-new { font-size:19px; }
+.memory .md { margin-top:16px; overflow:auto; }
+.memory summary { cursor:pointer; color:var(--accent); font-size:14px; margin-top:12px; }
+.diagnostics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px; }
+.diagnostics button { text-align:left; padding:22px; font-size:19px; font-weight:600; color:var(--accent);
+  background:var(--accent-bg); border-radius:14px; border:1px solid var(--border); }
+.diagnostics button:hover { border-color:var(--accent); }
+.diagnostics button::after { content:"↗"; float:right; }
+.diagnostics small { display:block; margin-top:8px; color:var(--text-2); font-size:14px;
+  font-weight:400; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#a-search { display:block; width:100%; border-radius:12px; padding:15px 18px; margin:24px 0 16px;
+  border:1px solid var(--border); background:var(--surface); color:var(--text); font-size:16px; }
+.excerpt { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden;
+  color:var(--text-2); font-size:15px; margin:6px 0; line-height:1.65; overflow-wrap:anywhere; }
+.arc-card:not(.open) .arc-new { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.arc-new { overflow-wrap:anywhere; font-size:17px; font-weight:600; }
+#dialog-memory button { width:auto; display:inline-block; color:var(--accent); }
+@media(max-width:650px) {
+  .diagnostics { grid-template-columns:1fr; gap:8px; }
+  .diagnostics button { padding:14px; font-size:16px; }
+  .diagnostics small { display:inline-block; vertical-align:middle; margin:0 0 0 10px; max-width:48%; font-size:12px; }
+}

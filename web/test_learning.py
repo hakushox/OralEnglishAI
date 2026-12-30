@@ -13,10 +13,23 @@ class LearningTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         for module, attr in [(store, 'RECORDS'), (store, 'WORDS_SUMMARY_LOG'),
-                             (store, 'CHAT_SUMMARY_LOG'), (dialogs, 'DATABASE')]:
+                             (store, 'PARSE_SUMMARY_LOG'), (store, 'CHAT_SUMMARY_LOG'), (dialogs, 'DATABASE')]:
             change = patch.object(module, attr, root / attr)
             change.start()
             self.addCleanup(change.stop)
+
+    def test_source_limits(self):
+        headers = {'x-ratelimit-remaining-requests': '0', 'x-ratelimit-remaining-tokens': '123'}
+        self.assertEqual('groq / m · 余 0次/日 · 余 123T/分', engine.source_label('groq', 'm', headers))
+        self.assertEqual('cloudflare / m', engine.source_label('cloudflare', 'm', headers))
+        self.assertEqual('groq / m', engine.source_label('groq', 'm', {}))
+
+    def test_archive_preview(self):
+        text = '## 原句\n' + 'a long sentence ' * 10 + 'ends here.'
+        store.PARSE_SUMMARY_LOG.write_text('## 2026-01-01 09:00\n' + text, encoding='utf-8')
+        self.assertEqual(text, store.archive_items('parse')[0]['full'])
+        store.save_word('a', '释义')
+        self.assertIsNone(store.archive_items('word')[0]['proficiency'])
 
     def test_note_identity(self):
         for key in ('1', '2'):

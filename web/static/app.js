@@ -38,7 +38,7 @@ async function readStream(url, body, onChunk, signal) {
 
 // 保留来源原文供悬停核对，短名只省去厂商路径和本地量化后缀。
 function sourceText(source) {
-  return (source || '').replace(/^cloudflare \/ /, 'CF / ').replace(/^groq \/ /, 'Groq / ')
+  return (source || '').replace(/^本地 \/ /, 'Ollama / ').replace(/^cloudflare \/ /, 'CF / ').replace(/^groq \/ /, 'Groq / ')
     .replace(/ \/ (?:[^/ ]+\/)+/, ' · ').replace(' / ', ' · ').replace(/-mlx$/, '');
 }
 
@@ -210,7 +210,7 @@ $$('.nav button').forEach((b) => {
     $('#v-' + b.dataset.view).classList.add('on');
     closePop();
     stopSpeech();
-    if (b.dataset.view === 'archive') $('[data-filter=all]').click();
+    if (b.dataset.view === 'archive') loadArchive();
     if (b.dataset.view === 'word') refreshWordCount();   // 只更新计数，不自动打开某个词
     if (b.dataset.view === 'parse') refreshParseCount();
     if (b.dataset.view === 'chat') refreshChatCount();
@@ -300,7 +300,10 @@ async function correct() {
     if (attempt !== state) return;
     if (m.delta) state.revised = m.delta;
     if (m.minimal) state.minimal = m.minimal;
-    if (m.source) $('#p-src').textContent = sourceText(m.source);
+    if (m.source) {
+      $('#p-src').textContent = sourceText(m.source);
+      $('#p-src').dataset.tip = m.source + '（生成时的快照）';
+    }
     error = m.warn || m.error || error;
   });
   if (attempt !== state) return;
@@ -1276,6 +1279,7 @@ async function showSavedWord(word) {
   $('#w-save-note').disabled = false;
   closeWordBook();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
 }
 
 async function refreshWordCount() {
@@ -1403,11 +1407,11 @@ async function loadParseBook() {
     emptyText: '还没有笔记，分析一句存一条试试',
     tile: (it) => `
       <div class="wbig-top"><span class="wbig-badge">${esc(it.when)}</span></div>
-      <div class="wbig-new en">${esc(noteTitle((it.title || '') + '\n' + (it.body || '')))}</div>
-      <div class="wbig-gloss">${esc(noteGloss((it.title || '') + '\n' + (it.body || '')))}</div>
+      <div class="wbig-new en">${esc(noteTitle(it.full || (it.title || '') + '\n' + (it.body || '')))}</div>
+      <div class="wbig-gloss">${esc(noteGloss(it.full || (it.title || '') + '\n' + (it.body || '')))}</div>
       <div class="wbig-foot"><span>点开看完整笔记</span><span class="chev">⌄</span></div>
       <div class="wbig-detail"><div class="wbig-detail-inner">
-        <div class="card md">${mdToHtml((it.title || '') + '\n\n' + (it.body || ''))}</div>
+        <div class="card md">${mdToHtml(it.full || (it.title || '') + '\n\n' + (it.body || ''))}</div>
         <div class="row" style="margin-top:12px">
           <button class="pill" data-act="del" data-tip="删除这条记录，误删可撤销" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
         </div>
@@ -1506,11 +1510,11 @@ let justDragged = false;   // 拖动过就不要触发"点击展开"
 
 function renderCards(items, box, onChange) {
   box.innerHTML = items.map((it, i) => {
-    const extra = it.note || it.body || '';
-    const long = extra.length > 80;
+    const extra = it.full || it.note || it.body || '';
+    const long = !!extra;
     const tips = [long ? '点击展开全文' : '', '左滑删除'].filter(Boolean).join(' · ');
     return `
-    <div class="arc-wrap" style="animation-delay:${i * 45}ms">
+    <div class="arc-wrap" style="animation-delay:${Math.min(i, 4) * 35}ms">
       <button data-tip="删除后可以撤销" class="arc-del" data-kind="${it.kind}" data-id="${it.id}">删除</button>
       <div class="arc-card ${it.kind === 'draft' ? 'draft-kind' : ''}${long ? ' expandable' : ''}"
            ${long ? 'data-exp' : ''} title="${tips}">
@@ -1521,7 +1525,7 @@ function renderCards(items, box, onChange) {
         ${it.old ? `<div class="arc-old en">${esc(it.old)}</div>` : ''}
         ${it.minimal ? `<div class="en">最小修改 · ${esc(it.minimal)}</div>` : ''}
         ${it.scene ? `<div class="label acc">${esc(it.scene)}</div>` : ''}
-        ${it.title ? `<div class="arc-new en">${esc(it.title)}</div>` : ''}
+        ${previewMarkup(it)}
         ${extra ? `<div class="arc-body">${mdToHtml(extra)}</div>` : ''}
       </div>
     </div>`;
@@ -1544,6 +1548,7 @@ function renderCards(items, box, onChange) {
     wrap.style.height = wrap.offsetHeight + 'px';
     requestAnimationFrame(() => wrap.classList.add('removing'));
     setTimeout(() => wrap.remove(), 300);
+    onChange();
     // 攒了很久的学习档案，误删不该没救
     toast('已删除', '撤销', async () => {
       const u = await post('/api/archive/undo', {});
@@ -1634,35 +1639,6 @@ function toast(text, actionLabel, onAction, ms = 6000) {
   }
   toastTimer = setTimeout(() => box.classList.remove('on'), ms);
 }
-
-/* ==================== 档案 ==================== */
-async function loadArchive(filter) {
-  const items = await archiveList('/api/archive?filter=' + filter);
-  if (filter === 'all') $('#arc-count').textContent = items.length;  // 导航上是总数，不跟着筛选变
-  renderCards(items, $('#a-list'), () => loadArchive(filter));
-}
-$('#a-analyze').addEventListener('click', async (e) => {
-  const box = $('#a-report');
-  box.innerHTML = '<div class="card md caret"></div>';
-  const md = $('.md', box);
-  e.target.disabled = true;
-  let raw = '', origin = '';
-  await stream('/api/archive/analyze', {}, (m) => {
-    if (m.source) origin = m.source;
-    if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.error) md.textContent = m.error;
-  });
-  md.classList.remove('caret');
-  if (raw.trim()) md.innerHTML = mdToHtml(raw);
-  stamp(md.parentElement, origin);
-  e.target.disabled = false;
-});
-
-$$('[data-filter]').forEach((b) => b.addEventListener('click', () => {
-  $$('[data-filter]').forEach((x) => x.classList.remove('acc'));
-  b.classList.add('acc');
-  loadArchive(b.dataset.filter);
-}));
 
 /* ==================== 选词浮层 ==================== */
 let pop = null;
@@ -1811,8 +1787,8 @@ function updateRecents(word) {
     recent = [word, ...recent.filter(x => x.toLowerCase() !== word.toLowerCase())].slice(0, 5);
     try { localStorage.setItem('sn-recent-words', JSON.stringify(recent)); } catch {}
   }
-  box.textContent = recent.length ? '最近查过' : '试试查询';
-  for (const term of recent.length ? recent : ['hold back', 'inhibit', 'setback']) {
+  box.textContent = recent.length ? '最近查过' : '';
+  for (const term of recent) {
     const b = document.createElement('button');
     b.textContent = term;
     b.dataset.tip = '查询 ' + term;
@@ -1886,38 +1862,6 @@ $('#book-link').onclick = () => {
   $('.nav [data-view=word]').click();
   if (!$('#w-section').classList.contains('open')) $('#w-book').click();
   $('#w-section').scrollIntoView({block:'start', behavior:'smooth'});
-};
-const featureTabs = $$('.entry-tabs button');
-const featureNotes = $$('.notes-col p');
-featureTabs.forEach((button, i) => {
-  button.onclick = () => {
-    featureTabs.forEach((b, j) => {
-      b.setAttribute('aria-pressed', String(i === j));
-      featureNotes[j].hidden = i !== j;
-    });
-    button.blur();
-  };
-});
-const featuredNote = [
-  '短语动词 · 忍住，克制', $('.gloss').textContent,
-  '> ' + $('.example-line span').textContent, '我努力忍住没笑。', $('.pairs').textContent,
-  ...featureNotes.map((p, i) => '**' + featureTabs[i].textContent + '**\n' + p.textContent)
-].join('\n\n');
-$('#feature-play').onclick = e => speak($('.featured h1'), 'hold back', e.currentTarget);
-$('#feature-save').onclick = async e => {
-  const b = e.currentTarget;
-  b.disabled = true;
-  const result = await post('/api/word/save', {word:'hold back', usage:featuredNote, only_new:true});
-  b.disabled = false;
-  if (!result.ok) return toast(result.msg);
-  toast(result.action === 'exists' ? '已在生词本，保留原笔记' : '已收入生词本');
-  afterWordSaved();
-};
-$('#feature-more').onclick = () => {
-  const dialog = blankDialog([{role:'user', content:'hold back'}, {role:'assistant', content:featuredNote}]);
-  if (!openDialog(dialog, '')) return;
-  $('.nav [data-view=chat]').click();
-  $('#c-input').focus();
 };
 updateRecents();
 refreshWordCount();

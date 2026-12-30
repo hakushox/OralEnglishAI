@@ -48,14 +48,33 @@ function fitHistory() { $('#workspace').classList.toggle('fold', narrowChat.matc
 narrowChat.addEventListener('change', fitHistory);
 fitHistory();
 
+async function showDialogMemory(previous) {
+  const rows = [...conversations.values()].filter(d => d.messages.some(m => m.role === 'assistant'));
+  const pool = rows.filter(d => d !== previous);
+  if (!pool.length) {
+    const notes = await archiveList('/api/archive?filter=chat');
+    if (notes.length && $('#dialog-memory') && !conversations.size)
+      renderMemory($('#dialog-memory'), notes);
+    return;
+  }
+  const d = pool[Math.floor(Math.random() * pool.length)];
+  const answer = d.messages.find(m => m.role === 'assistant');
+  const box = $('#dialog-memory');
+  box.innerHTML = `<div class="label">随机回顾</div>
+    <strong class="excerpt">${esc(d.messages[0].content)}</strong>
+    <div class="excerpt">${esc(plainText(answer.content))}</div>
+    <button data-tip="载入完整历史，保留新话题草稿">继续这段对话 ↗</button>
+    ${rows.length > 1 ? '<button data-tip="随机回顾另一段对话">换一条</button>' : ''}`;
+  $('button', box).onclick = () => openDialog(d);
+  if (rows.length > 1) $('button:last-child', box).onclick = () => showDialogMemory(d);
+}
+
 function showMessages() {
   const list = currentDialog.messages;
   bubbles.innerHTML = list.length ? '' : `<div class="ask-start">
     <div class="label acc">英语答疑</div><h2>哪里拿不准？</h2>
     <p>贴上原句，或直接说说你的困惑。可以中英文混着问。</p>
-    <button data-tip="放入输入框，编辑后发送">hold back 和 suppress 都能表示忍住，什么时候不能互换？</button>
-    <button data-tip="放入输入框，编辑后发送">He earns two times salary as me. 怎么尽量保留原句改对？</button>
-    <button data-tip="放入输入框，编辑后发送">我听到的像 get sand，语境是担心被解雇。可能是什么？</button>
+    <div id="dialog-memory"></div>
   </div>`;
   for (const [index, message] of list.entries()) {
     const user = message.role === 'user';
@@ -87,7 +106,8 @@ function showMessages() {
     row.append(controls);
     bubbles.append(row);
   }
-  $$('.ask-start button').forEach(b => b.onclick = () => addQuestion(b.textContent));
+  if (!list.length) showDialogMemory();
+
   $('#c-save').disabled = !list.some(m => m.role === 'assistant' && !m.partial) || !!generating || savingNote;
   bubbles.scrollTop = bubbles.scrollHeight;
 }
@@ -218,9 +238,11 @@ const initial = currentDialog;
 const restoreId = sessionStorage.getItem('sn-chat');
 fetch('/api/dialogs').then(r => r.json()).then(rows => {
   for (const row of rows) if (!conversations.has(row.id)) conversations.set(row.id, row);
-  if (currentDialog === initial && !generating && !initial.messages.length && !question.value)
-    openDialog(conversations.get(restoreId) || initial);
-  else showHistory();
+  if (currentDialog === initial && !generating && !initial.messages.length) {
+    const saved = restoreId && localStorage.getItem('sn-draft-' + restoreId);
+    if (!question.value && saved && conversations.has(restoreId)) openDialog(conversations.get(restoreId));
+    else { showDialogMemory(); showHistory(); }
+  } else showHistory();
 }).catch(() => { chatStatus.textContent = '历史对话读取失败，请刷新重试'; });
 window.addEventListener('pagehide', () => sessionStorage.setItem('sn-chat', currentDialog.id));
 $('.nav [data-view=chat]').addEventListener('click', () => {

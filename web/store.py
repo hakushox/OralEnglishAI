@@ -312,6 +312,7 @@ def archive_items(kind='all'):
             'when': w.get('time', ''),
             'title': w.get('word', ''),
             'body': detail,
+            'proficiency': w.get('proficiency'),
         })
 
     for ei, e in enumerate(_load_md_entries(PARSE_SUMMARY_LOG)):
@@ -320,6 +321,7 @@ def archive_items(kind='all'):
             'kind': 'parse', 'kindLabel': '句型', 'id': ei,
             'when': e['when'],
             'title': head,
+            'full': e['body'],
             'body': e['body'][len(head):].lstrip(),
         })
 
