@@ -844,3 +844,60 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 }
 #speed, .choice { font: inherit; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px; }
 button[aria-busy=true] { color: var(--accent); }
+
+/* 英语答疑：历史与正文分别滚动，输入区留在底部。 */
+.shell:has(#v-chat.on) { max-width: 1120px; }
+#v-chat { --muted: #aaa9a4; }
+.ask-tools, .ask-answer footer, .ask-user footer, .word-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.ask-tools { margin-bottom: 14px; }
+#c-save, #c-send { margin-left: auto; }
+#workspace {
+  display: grid; grid-template-columns: 225px minmax(0, 1fr);
+  height: clamp(440px, calc(100dvh - 188px), 930px); gap: 30px;
+}
+#workspace.fold { grid-template-columns: minmax(0, 1fr); }
+.fold #history { display: none; }
+#history { background: var(--sunken); padding: 12px; border-radius: 16px; overflow: auto; }
+#history-filter { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px; width: 100%; color: var(--text); font: inherit; font-size: 13px; }
+#history-list { margin-top: 12px; font-size: 13px; color: var(--muted); }
+#history-list button, .ask-start button, #c-bubbles footer button {
+  border: none; font: inherit; color: inherit; background: transparent; cursor: pointer; text-align: left;
+}
+#history-list button { display: block; width: 100%; border-radius: 9px; padding: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#history-list button.selected { background: var(--accent-bg); color: var(--accent-text); }
+#history-list button:hover, .ask-start button:hover { background: var(--surface-2); color: var(--text); }
+.discussion { min-height: 0; min-width: 0; width: 100%; max-width: 800px; margin: auto; height: 100%; display: flex; flex-direction: column; }
+#c-bubbles { overflow: auto; flex: 1; padding: 8px 10px; overflow-wrap: anywhere; }
+.ask-start { margin: 6vh auto 0; max-width: 540px; }
+.ask-start h2 { font-size: 28px; margin: 6px 0; }
+.ask-start p { color: var(--muted); margin: 0 0 24px; }
+.ask-start button { display: block; color: var(--text-2); padding: 12px; border-bottom: 1px solid var(--border); width: 100%; }
+.ask-user, .ask-answer { margin-bottom: 20px; }
+.ask-user { margin-left: auto; max-width: 86%; width: fit-content; }
+.ask-user div { background: var(--surface-2); border-radius: 16px 16px 4px 16px; padding: 12px 18px; white-space: pre-wrap; }
+.ask-user footer { justify-content: end; }
+.ask-answer { background: var(--surface); padding: 16px 20px; border-radius: 4px 18px 18px; }
+.ask-answer.caret { white-space: pre-wrap; }
+#c-bubbles footer { color: var(--muted); font-size: 12px; margin-top: 8px; }
+#c-bubbles footer button:hover { color: var(--accent-hi); }
+#c-msg { color: var(--accent-text); font-size: 13px; margin: 5px 0; }
+.compose { background: var(--surface); border-radius: 18px; border: 1px solid var(--border); padding: 6px 12px 12px; }
+.compose:focus-within { border-color: var(--accent-dim); }
+#c-input { padding-left: 4px; background: transparent; border: 0; box-shadow: none; resize: none; min-height: 62px; }
+#pref-dialog { background: var(--surface); width: min(480px, 90%); color: var(--text); border: 1px solid var(--border); border-radius: 18px; }
+#pref-dialog::backdrop { background: #0009; }
+#pref-text { margin: 12px 0; }
+.word-actions { margin-top: 16px; }
+.md { overflow-wrap: anywhere; overflow-x: auto; }
+.pop .acts { flex-wrap: wrap; }
+.pop { max-width: calc(100vw - 24px); max-height: 70vh; overflow: auto; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .shell { padding-inline: 12px; }
+  .nav { gap: 13px; flex-wrap: wrap; }
+  #workspace { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  #workspace:not(.fold) { grid-template-rows: minmax(100px, 24%) minmax(0, 1fr); }
+  #c-bubbles { padding: 4px; }
+  .compose .hint { display: none; }
+  .ask-start { margin-top: 10px; }
+  .ask-answer { padding: 12px; }
+}

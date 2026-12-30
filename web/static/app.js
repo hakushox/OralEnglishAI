@@ -1,15 +1,26 @@
 'use strict';
+const page = crypto.randomUUID();
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 /* ========== 流式读取：后端按行返回 JSON ========== */
-async function stream(url, body, onChunk) {
+async function stream(url, body, onChunk, signal) {
+  try {
+    await readStream(url, body, onChunk, signal);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    onChunk({error: '回答中断，请检查连接后重试'});
+  }
+}
+
+async function readStream(url, body, onChunk, signal) {
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({...body,page}), signal,
   });
+  if (!res.ok || !res.body) throw Error();
   const reader = res.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -107,7 +118,11 @@ function mdToHtml(src) {
       html += `<div class="md-sec"><i class="md-num">${numSec[1]}</i>${inline(numSec[2])}</div>`;
       if (numSec[3]) html += `<p>${inline(numSec[3])}</p>`;
     } else if (boldSec) html += `<div class="md-sec">${inline(boldSec[1])}</div>`;
-    else if (q) html += `<blockquote>${inline(q[1])}</blockquote>`;
+    else if (q) {
+      const play = /[a-z]/i.test(q[1]) && !/[一-鿿]/.test(q[1])
+        ? '<button class="ico example-play" data-tip="朗读这条例句" aria-label="朗读例句">🔊</button>' : '';
+      html += '<blockquote><span>' + inline(q[1]) + '</span>' + play + '</blockquote>';
+    }
     else html += `<p>${inline(line)}</p>`;
   }
   flushList(); flushTable();
@@ -314,7 +329,7 @@ $('#p-save-note').addEventListener('click', async (e) => {
   btn.disabled = true;
   const r = await (await fetch('/api/practice/save-note', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ revised: state.revised, draft: state.draft }),
+    body: JSON.stringify({ page, revised: state.revised, draft: state.draft }),
   })).json();
   if (r.ok) {
     btn.textContent = r.summarized ? '✓ 已总结并存进记录' : '✓ 已存进记录';
@@ -368,12 +383,13 @@ function bindSend(inputSel, buttonSel, handler) {
   const multiline = input.tagName === 'TEXTAREA';
   const fire = () => {
     const value = input.value.trim();
-    if (!value) return;
+    if (!value || $(buttonSel).disabled) return;
     input.value = '';
-    handler(value);
+    $(buttonSel).disabled = true;
+    Promise.resolve(handler(value)).finally(() => { $(buttonSel).disabled = false; });
   };
   input.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter') return;
+    if (e.key !== 'Enter' || e.isComposing) return;
     if (multiline && !(e.metaKey || e.ctrlKey)) return;
     e.preventDefault();
     fire();
@@ -387,7 +403,7 @@ bindSend('#p-why-input', '#p-why-send',
 /* ========== 录音 + 转写：每个输入框各管各的 ==========
    录到的文字只填进自己那个框，不切换页面状态 ——
    说话是一种输入方式，不该等于"开始新对话"。
-   语言按框的性质走（data-lang）：造句/句子/查词框说英文，追问框和随便问说中文。 */
+   语言按框的性质走（data-lang）：造句/句子/查词框说英文，追问框和英语答疑说中文。 */
 const BARS = 14;        // 波形缩成麦克风旁边一小条，条数也跟着减
 
 /* 浏览器自带的实时识别，只用来做录音过程中的字幕预览。
@@ -653,17 +669,23 @@ async function streamRound(title, url, body) {
   const md = $('.md', round);
   let raw = '';
   md.classList.add('caret');
+  let error;
   await stream(url, body, (m) => {
     if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.warn || m.error) wordMsg(m.warn || m.error);
+    if (m.warn || m.error) error = m.warn || m.error;
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  if (error || !raw.trim()) {
+    md.append(document.createTextNode(error || '未收到回答，请重试'));
+    return '';
+  }
+  wordState.messages.push({role:'user',content:body.question || body.word}, {role:'assistant',content:raw});
   return raw;
 }
 
 async function analyzeWord(word) {
-  wordState = { word, body: '' };
+  wordState = { word, body: '', messages: [] };
   wordSetStage(2);
   $('#w-word').textContent = word;
   $('#w-badge').textContent = '';
@@ -682,6 +704,7 @@ async function analyzeWord(word) {
   speak($('#w-word'), word, $('#w-play'));
 
   wordState.body = await streamRound('词条解析', '/api/word/analyze', { word });
+  if (!wordState.body) { $('#w-add').value = word; return; }
   const st = (wordState.body.match(/★+☆*/) || [''])[0];   // 星级拎到卡头上，别埋在正文里
   $('#w-stars').textContent = st;
   $('.wcard').classList.add('ready');
@@ -711,7 +734,12 @@ $('#w-next').addEventListener('click', () => {
 });
 
 bindSend('#w-more', '#w-more-send', async (question) => {
-  await streamRound(question, '/api/word/followup', { question, word: wordState.word });
+  if (!await streamRound(question, '/api/word/followup', { question, word: wordState.word })) {
+    $('#w-more').value = question;
+    return;
+  }
+  $('#w-save-note').disabled = false;
+  $('#w-save-note').textContent = '更新生词笔记';
   // 追问出了新东西，这才值得存 —— 没追问过的已存笔记不该出现「总结」按钮
   $('.wcard').classList.add('savable');
 });
@@ -1141,7 +1169,9 @@ async function showSavedWord(word) {
   // 不换上下文的话，追问会在上一个查过的词的语境里作答。
   const d = await post('/api/word/open', { word });
   if (!d.ok) { wordMsg(d.msg || '读取失败'); return; }
-  wordState = { word: d.word, body: d.usage || '' };
+  wordState = { word: d.word, body: d.usage || '', messages:[
+    {role:'user', content:d.word}, {role:'assistant',content:d.usage || ''}
+  ] };
   wordSetStage(2);
   $('#w-word').textContent = d.word;
   $('#w-stars').textContent = d.stars || (d.usage || '').match(/★+☆*/)?.[0] || '';
@@ -1315,67 +1345,7 @@ async function refreshParseCount() {
   $('#s-count').textContent = items.length ? `${items.length} 条` : '还是空的';
 }
 
-/* ==================== 随便问 ==================== */
-let chatMode = 'local';
-$$('#c-mode button').forEach((b) => b.addEventListener('click', () => {
-  $$('#c-mode button').forEach((x) => x.classList.remove('on'));
-  b.classList.add('on');
-  chatMode = b.dataset.mode;
-}));
-
-function chatMsg(t) {
-  const b = $('#c-msg');
-  b.textContent = t;
-  if (t) setTimeout(() => { if (b.textContent === t) b.textContent = ''; }, 4000);
-}
-
-bindSend('#c-input', '#c-send', async (msg) => {
-  $('#c-stage').dataset.stage = '2';
-  const box = $('#c-bubbles');
-  box.insertAdjacentHTML('beforeend', `<div class="b-user"><span>${esc(msg)}</span></div>`);
-  const deep = chatMode === 'deep';
-  box.insertAdjacentHTML('beforeend',
-    `<div class="b-ai ${deep ? 'deep' : ''}"><span class="tag">${deep ? '深度' : '本地'}</span><span class="body caret"></span></div>`);
-  const body = box.lastElementChild.querySelector('.body');
-  let raw = '';
-  await stream('/api/chat/send', { message: msg, mode: chatMode }, (m) => {
-    if (m.delta) { raw += m.delta; body.textContent = raw; }
-    if (m.warn || m.error) chatMsg(m.warn || m.error);
-  });
-  body.classList.remove('caret');
-  if (raw.trim()) body.innerHTML = mdToHtml(raw);   // 深度模式常带表格和列表
-  $('#c-save').textContent = '总结这次对话，存进档案';
-  $('#c-save').disabled = false;
-  body.scrollIntoView({ block: 'end', behavior: 'smooth' });
-});
-
-$('#c-save').addEventListener('click', async (e) => {
-  const btn = e.target, label = btn.textContent;
-  btn.textContent = '正在总结…';
-  btn.disabled = true;
-  const r = await post('/api/chat/save', {});
-  if (!r.ok) { btn.textContent = label; btn.disabled = false; chatMsg(r.msg || '保存失败'); return; }
-  btn.textContent = '✓ 已存进档案';
-  $('#c-saved').innerHTML =
-    `<div class="card slide-up" style="margin-top:12px">
-       <div class="label acc">存进档案的总结</div><div class="md"></div>
-     </div>`;
-  $('#c-saved .md').innerHTML = mdToHtml(r.note || '');
-  refreshChatCount();
-  $('#c-deck').innerHTML = '';
-  $('#c-pager').hidden = true;
-  $('#c-foot').hidden = true;
-  $('#c-section').classList.remove('open');
-});
-
-$('#c-clear').addEventListener('click', async () => {
-  await post('/api/chat/clear', {});
-  $('#c-bubbles').innerHTML = '';
-  $('#c-saved').innerHTML = '';
-  $('#c-stage').dataset.stage = '1';
-  $('#c-input').focus();
-});
-
+/* ==================== 英语答疑 ==================== */
 async function loadChatBook() {
   const items = await (await fetch('/api/archive?filter=chat')).json();
   mountCoverflow({
@@ -1526,10 +1496,14 @@ function enableSwipe(wrap) {
 }
 
 async function post(url, body) {
-  return (await fetch(url, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  })).json();
+  try {
+    const res = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({...body,page}),
+    });
+    if (res.ok) return await res.json();
+  } catch {}
+  return {ok:false, msg:'请求失败，请检查服务后重试'};
 }
 
 /* 带可选操作的提示条。删除这类不可逆动作靠它给撤销的机会，
@@ -1585,40 +1559,75 @@ document.addEventListener('mousedown', (e) => {
   if (pop && !pop.contains(e.target)) closePop();
 });
 
-document.addEventListener('mouseup', async (e) => {
-  if (pop && pop.contains(e.target)) return;
+// 选区先提供本地操作。只有点击「解释」才发送选区和所在句，避免复制时自动上传。
+document.addEventListener('mouseup', e => {
+  if (pop?.contains(e.target)) return;
   const sel = window.getSelection();
   const text = sel.toString().trim();
-  if (!text || !/^[A-Za-z][A-Za-z'-]*$/.test(text)) return closePop();
-  if (!e.target.closest || !e.target.closest('.en')) return closePop();
-
+  if (!text || text.length > 600 || !/[a-z]/i.test(text) || !e.target.closest('.en,.md')) return closePop();
+  const range = sel.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  const context = (range.startContainer.parentElement.closest('p,li,td,blockquote,.en')?.textContent || '').slice(0,800);
   closePop();
-  const r = sel.getRangeAt(0).getBoundingClientRect();
-  pop = document.createElement('div');
-  pop.className = 'pop';
-  pop.innerHTML = `<div class="w">${esc(text)}</div><div class="ipa">查询中…</div>`;
-  document.body.appendChild(pop);
-  pop.style.left = Math.min(r.left + scrollX, innerWidth - 285) + 'px';
-  pop.style.top = r.bottom + scrollY + 9 + 'px';
-
-  const d = await (await fetch('/api/lookup/' + encodeURIComponent(text))).json();
-  if (!pop) return;
-  pop.innerHTML = `
-    <div class="w">${esc(d.word)}</div>
-    <div class="ipa">${esc(d.ipa)}</div>
-    <div class="def">${esc(d.def)}</div>
+  const card = pop = document.createElement('div');
+  card.className = 'pop';
+  card.innerHTML = `<div class="w">${esc(text)}</div><div class="def"></div>
     <div class="acts">
-      <button class="pill acc" data-act="add">加入生词本</button>
-      <button class="pill" data-act="cam">剑桥 ↗</button>
+      <button class="pill acc" data-tip="结合所在句解释这个表达">解释</button>
+      <button class="pill" data-tip="听选中的英文">朗读</button>
+      <button class="pill" data-tip="把这段内容放到答疑输入框">引用追问</button>
+      <button class="pill" data-tip="在新标签页查看剑桥词典">剑桥 ↗</button>
+      <button class="pill" data-tip="保存简释，已有笔记不会被覆盖">加入生词本</button>
     </div>`;
-  $('[data-act=cam]', pop).addEventListener('click', () => window.open(
-    'https://dictionary.cambridge.org/dictionary/english-chinese-simplified/' +
-    encodeURIComponent(d.word), '_blank'));
-  $('[data-act=add]', pop).addEventListener('click', (ev) => {
-    ev.target.textContent = '已加入';
-    ev.target.disabled = true;
-  });
+  document.body.append(card);
+  function place() {
+    card.style.left = Math.max(10, Math.min(rect.left, innerWidth - card.offsetWidth - 12)) + scrollX + 'px';
+    card.style.top = Math.max(8, Math.min(rect.bottom + 8, innerHeight - card.offsetHeight - 12)) + scrollY + 'px';
+  }
+  const [lookup, play, quote, cam, add] = $$('button', card);
+  if (text.split(/\s+/).length > 10) { cam.hidden = true; add.hidden = true; }
+  place();
+  play.onclick = () => speak(card, text, play);
+  quote.onclick = () => {
+    $('.nav [data-view=chat]').click();
+    addQuestion('关于「' + text + '」，');
+  };
+  cam.onclick = () => window.open('https://dictionary.cambridge.org/dictionary/english-chinese-simplified/' +
+    encodeURIComponent(text), '_blank', 'noopener');
+  let definition = '';
+  async function explain() {
+    lookup.disabled = add.disabled = true;
+    $('.def', card).textContent = '查询中…';
+    const r = await post('/api/lookup', {word:text, context});
+    if (pop !== card) return;
+    definition = r.ok ? r.def : '';
+    $('.def', card).textContent = definition || r.msg;
+    lookup.disabled = add.disabled = false;
+    place();
+    return definition;
+  }
+  lookup.onclick = explain;
+  add.onclick = async () => {
+    if (!definition && !await explain()) return;
+    add.disabled = true;
+    const r = await post('/api/word/save', {word:text, usage:definition, only_new:true});
+    if (!r.ok) { add.disabled = false; toast(r.msg); return; }
+    lookup.disabled = true;
+    add.textContent = r.action === 'exists' ? '已在生词本' : '已加入';
+    afterWordSaved();
+  };
 });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closePop(); });
+
+// 例句保持可选择文本，按钮不参与朗读。
+document.addEventListener('click', e => {
+  const button = e.target.closest('.example-play');
+  if (button) {
+    e.stopPropagation();
+    const example = button.previousElementSibling;
+    speak(example, example.textContent, button);
+  }
+}, true);
 
 async function refreshPracticeCount() {
   const items = await (await fetch('/api/archive?filter=draft')).json();

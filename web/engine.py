@@ -117,6 +117,7 @@ def stream_local(messages, temperature=0.2):
     model = get_local_model()
     if model is None:
         return
+    started = False
     try:
         stream = ollama.chat(
             model=model,
@@ -125,7 +126,6 @@ def stream_local(messages, temperature=0.2):
             options={'temperature': temperature},
             stream=True,
         )
-        started = False
         for chunk in stream:
             piece = chunk['message']['content']
             if not piece:
@@ -135,7 +135,9 @@ def stream_local(messages, temperature=0.2):
                 yield {'source': f'本地 / {model}'}
             yield {'delta': piece}
     except Exception as e:
-        print(f'[engine] 本地模型失败: {str(e)[:120]}')
+        if started:
+            yield {'warn': '本地回答中断，请重试'}
+        print(f'[engine] 本地模型失败: {type(e).__name__}')
         return
 
 
@@ -191,7 +193,12 @@ def collect(events):
     用在「先总结再存档」这类不需要流式展示、只要最终结果的场景。
     没有正文就返回 None，让调用方自己决定兜底。
     """
-    parts = [e['delta'] for e in events if e.get('delta')]
+    parts = []
+    for event in events:
+        if event.get('error') or event.get('warn'):
+            return None
+        if event.get('delta'):
+            parts.append(event['delta'])
     return ''.join(parts) if parts else None
 
 

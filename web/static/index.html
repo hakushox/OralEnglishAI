@@ -11,9 +11,9 @@
 
   <nav class="nav">
     <button data-view="practice" class="on" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案">练习</button>
-    <button data-view="word" data-tip="查一个词的地道用法和例句，加进生词本，还能出题自测">单词</button>
+    <button data-view="word" data-tip="查单词或短语的地道用法和例句，加进生词本，还能出题自测">单词</button>
     <button data-view="parse" data-tip="拆解复杂句子的结构，弄懂它为什么这么写，可存成复习笔记">长难句</button>
-    <button data-view="chat" data-tip="英语相关的任何疑问。快速＝本地模型，深度＝云端模型">随便问</button>
+    <button data-view="chat" data-tip="中英文混合提问，结合上下文辨析、批改或解释">英语答疑</button>
     <button data-view="archive" class="spacer" data-tip="你积累的全部记录。可以让模型分析你反复出现的语法习惯">档案 <span id="arc-count">—</span></button>
   </nav>
 
@@ -124,7 +124,7 @@
 
       <!-- 主区：输入 -->
       <div class="hero">
-        <div class="hero-label">查一个词</div>
+        <div class="hero-label">查单词或短语</div>
         <div class="inrow">
           <div class="field single">
             <input type="text" id="w-add" placeholder="输入单词或短语，回车查询">
@@ -133,7 +133,7 @@
           </div>
           <button class="pill acc hero-btn" id="w-go" data-tip="查这个词的音标、释义、搭配、用法提示和近义词辨析">查询</button>
         </div>
-        <div class="st1 hint" style="margin-top:12px">查过的词可以存进生词本，之后能出题自测</div>
+        <div class="st1 hint" style="margin-top:12px">看用法、辨近义词，也可以写一句话试试。释义由模型提供，可打开剑桥词典核对。</div>
       </div>
 
       <!-- 主区：单词卡 -->
@@ -149,6 +149,12 @@
         <div class="thread" id="w-thread"></div>
 
         <div class="w-ready">
+          <div class="row word-actions">
+            <button class="pill" id="w-try" data-tip="写一个完整句子，检查搭配、语境和语法">我来造句</button>
+            <button class="pill" id="w-compare" data-tip="用同一场景对比，说明换词后的差异">近义词对比</button>
+            <button class="pill" id="w-scene" data-tip="比较日常口语、日常写作和正式写作">换个场景</button>
+            <button class="pill" id="w-discuss" data-tip="带着这个词和全部讨论转到英语答疑">继续答疑 ↗</button>
+          </div>
           <div class="inrow" style="margin-top:14px">
             <div class="field single">
               <input type="text" id="w-more" placeholder="关于这个词还有什么不解？">
@@ -291,41 +297,45 @@
     </div>
   </section>
 
-  <!-- ==================== 随便问 ==================== -->
+  <!-- ==================== 英语答疑 ==================== -->
   <section class="view" id="v-chat">
-    <div class="stage" id="c-stage" data-stage="1">
-
-      <div class="hero">
-        <div class="row" style="justify-content:space-between;margin-bottom:11px">
-          <span class="hero-label" style="margin:0">问点什么</span>
-          <div class="seg" id="c-mode">
-            <button data-mode="local" class="on" data-tip="本地模型，答得快、不花额度，适合简单问题">快速</button>
-            <button data-mode="deep" data-tip="云端大模型，讲得透，适合想彻底搞懂的问题">深度</button>
+    <div id="c-stage">
+      <header class="ask-tools">
+        <button id="history-toggle" class="pill" data-tip="展开或收起历史对话">☰ 历史</button>
+        <button id="c-clear" class="pill" data-tip="保留当前对话，另开一个话题">＋ 新对话</button>
+        <button id="c-save" class="pill" data-tip="提炼问题、关键边界和例句，另存进学习档案">存为笔记</button>
+      </header>
+      <div id="workspace">
+        <aside id="history">
+          <input id="history-filter" type="search" placeholder="搜索对话内容" aria-label="搜索对话内容">
+          <div id="history-list"></div>
+        </aside>
+        <div class="discussion">
+          <div id="c-bubbles" class="en" tabindex="0" aria-label="对话内容"></div>
+          <div id="c-msg" role="status"></div>
+          <div class="compose">
+            <div class="field">
+              <textarea rows="2" id="c-input" placeholder="贴英文原句，中文补充你想问的地方…" aria-label="输入问题"></textarea>
+              <button class="mic-btn" data-mic="#c-input" data-lang="zh" aria-label="语音输入" data-tip="录音追加提问，转写后可以编辑">🎙</button>
+              <div class="wave" data-wave></div>
+            </div>
+            <div class="row">
+              <button class="pill" id="prefs" data-tip="设置长期生效的回答偏好">回答偏好</button>
+              <span class="hint">Shift + 回车换行</span>
+              <button class="pill acc" id="c-send" data-tip="回车发送，生成过程中可点击停止">发送</button>
+            </div>
           </div>
         </div>
-        <div class="inrow">
-          <div class="field single">
-            <input type="text" id="c-input" placeholder="英语相关的任何疑问，回车发送">
-            <button class="mic-btn" data-mic="#c-input" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）">🎙</button>
-            <div class="wave" data-wave></div>
-          </div>
-          <button class="pill acc hero-btn" id="c-send" data-tip="发送提问。快速档用本地模型，深度档用云端模型">发送</button>
-        </div>
       </div>
-
-      <div class="bubbles en" id="c-bubbles"></div>
-      <div class="c-ready">
-        <div class="row" style="margin-top:6px">
-          <button class="pill acc big" id="c-save">总结这次对话，存进档案</button>
-          <button class="invite subtle restart" id="c-clear" style="margin-left:auto" data-tip="清掉当前这一轮，回到输入框重新开始">清空重开<span class="chev">↻</span></button>
-        </div>
-        <div id="c-saved"></div>
-      </div>
-      <div class="row" style="margin-top:8px">
-        <span class="hint" id="c-msg"></span>
-        <span class="hint" style="margin-left:auto">选中任意英文词可查词典</span>
-      </div>
-
+      <dialog id="pref-dialog">
+        <form method="dialog">
+          <label for="pref-text">我的回答偏好</label>
+          <textarea id="pref-text" rows="5" maxlength="1000"></textarea>
+          <div class="row"><button class="pill" value="cancel" data-tip="放弃更改">取消</button>
+          <button class="pill acc" value="save" data-tip="在此浏览器上记住，以后答疑时自动附带">保存偏好</button></div>
+        </form>
+      </dialog>
+      <div id="c-saved"></div>
       <div class="section" id="c-section">
         <button class="section-head" id="c-book" data-tip="你存过的对话总结，可以翻看和删除">
           <span class="section-title">过往对话总结</span>
@@ -375,5 +385,6 @@
 </div>
 <script src="/static/speech.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/dialogs.js"></script>
 </body>
 </html>

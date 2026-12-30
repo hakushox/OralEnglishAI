@@ -2,31 +2,32 @@
 SpeakNatural 浏览器版后端。
 
 已接真实逻辑：练习主流程、语音合成、档案页（含分析语法习惯 / 删除）、
-单词模块、长难句、随便问。
-仍是假数据（标了 MOCK）：选词浮层、单词的「出题练一练」。
+单词模块、长难句、英语答疑。
+
 
 流式接口统一按行返回 JSON（NDJSON），事件类型见 web/engine.py 的说明。
 """
 
-import asyncio
+from functools import lru_cache
 import base64
 import json
 import os
 import tempfile
 from pathlib import Path
 
-from fastapi import Body, FastAPI, File, Form, UploadFile
+from fastapi import Request, Body, FastAPI, File, Form, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import review
 
-from web import bundle, engine, prompts, stt, store, tts
+from web import dialogs, bundle, engine, prompts, stt, store, tts
 
 # 不能写 Path(__file__).parent —— 打包后 __file__ 在 archive 里，目录并不存在
 STATIC_DIR = bundle.resource('web', 'static')
 
 app = FastAPI(title='SpeakNatural')
+app.include_router(dialogs.router)
 
 
 class NoCacheStatic(StaticFiles):
@@ -62,22 +63,16 @@ def ndjson(events, remember=None):
     """
     def gen():
         full = []
+        complete = True
         for ev in events:
+            if ev.get('error') or ev.get('warn'):
+                complete = False
             if ev.get('delta'):
                 full.append(ev['delta'])
             yield json.dumps(ev, ensure_ascii=False) + '\n'
-        if remember is not None:
+        if complete and remember is not None:
             remember(''.join(full))
 
-    return StreamingResponse(gen(), media_type='application/x-ndjson')
-
-
-async def mock_ndjson(chunks, delay=0.02):
-    """还没接真实逻辑的接口用这个模拟流式节奏"""
-    async def gen():
-        for c in chunks:
-            yield json.dumps({'delta': c}, ensure_ascii=False) + '\n'
-            await asyncio.sleep(delay)
     return StreamingResponse(gen(), media_type='application/x-ndjson')
 
 
@@ -91,46 +86,49 @@ def correct(payload: dict = Body(...)):
     return ndjson(engine.stream_correction(text))
 
 
-# 「为什么这么改」是多轮追问，需要记住上下文。
-# 本地单用户程序，一个全局 thread 就够，不做 session 管理。
-_why_thread = []
+# 用页面随机标识隔离追问，防止不同窗口互相串题。只在完整回答后追加。
+@lru_cache(maxsize=64)
+def _page(key):
+    return {}
+
+
+def _threads(payload):
+    return _page(str(payload.get('page', 'default'))[:64])
+
+
+def _start(payload, topic, messages):
+    _threads(payload)[topic] = messages
+
+    def remember(full):
+        if full:
+            messages.append({'role': 'assistant', 'content': full})
+
+    return ndjson(engine.stream_answer(messages.copy(), temperature=0.3), remember)
+
+
+@app.post('/api/word/followup')
+@app.post('/api/parse/followup')
+@app.post('/api/practice/why/followup')
+def followup(request: Request, payload: dict = Body(...)):
+    topic = request.url.path.split('/')[2]
+    thread = _threads(payload).get(topic)
+    question = (payload.get('question') or '').strip()
+    if not question or not thread:
+        return ndjson(iter([{'error': '缺少问题或上下文，请重新开始本轮分析'}]))
+    messages = thread + [{'role': 'user', 'content': question + prompts.FOLLOWUP_GUARD}]
+
+    def remember(full):
+        if full:
+            thread.extend([{'role': 'user', 'content': question},
+                           {'role': 'assistant', 'content': full}])
+
+    return ndjson(engine.stream_answer(messages, temperature=0.3), remember)
 
 
 @app.post('/api/practice/why')
 def why(payload: dict = Body(...)):
-    global _why_thread
-    draft = payload.get('draft', '')
-    revised = payload.get('revised', '')
-    _why_thread = engine.build_why_messages(draft, revised)
-
-    def remember(full):
-        if full:
-            _why_thread.append({'role': 'assistant', 'content': full})
-
-    return ndjson(engine.stream_answer(_why_thread, temperature=0.3), remember)
-
-
-@app.post('/api/practice/why/followup')
-def why_followup(payload: dict = Body(...)):
-    question = (payload.get('question') or '').strip()
-    if not question:
-        return ndjson(iter([{'error': '（没有收到问题）'}]))
-    if not _why_thread:
-        return ndjson(iter([{'error': '（还没有开始分析，先点「为什么这么改」）'}]))
-
-    # 追加约束，避免模型每轮都把第一轮那套三段式分析重跑一遍。
-    # 存进 thread 的是原问题，发给模型的才带约束 —— 否则约束会污染后续上下文，
-    # 也会让「总结存档」把这段指令当成用户说的话。
-    _why_thread.append({'role': 'user', 'content': question})
-    messages = _why_thread[:-1] + [
-        {'role': 'user', 'content': question + prompts.FOLLOWUP_GUARD}
-    ]
-
-    def remember(full):
-        if full:
-            _why_thread.append({'role': 'assistant', 'content': full})
-
-    return ndjson(engine.stream_answer(messages, temperature=0.3), remember)
+    return _start(payload, 'practice', engine.build_why_messages(
+        payload.get('draft', ''), payload.get('revised', '')))
 
 
 @app.post('/api/practice/save')
@@ -144,7 +142,7 @@ async def save(payload: dict = Body(...)):
 
 
 @app.post('/api/practice/save-note')
-async def save_note(payload: dict = Body(...)):
+def save_note(payload: dict = Body(...)):
     """把「为什么这么改」的讨论挂到对应记录上。
 
     只要追问过就先总结再存。
@@ -155,15 +153,17 @@ async def save_note(payload: dict = Body(...)):
     """
     revised = (payload.get('revised') or '').strip()
     draft = (payload.get('draft') or '').strip()
+    _why_thread = _threads(payload).get('practice', [])
     answers = [m['content'] for m in _why_thread if m['role'] == 'assistant']
     if not revised or not answers:
         return {'ok': False, 'msg': '没有可保存的分析'}
 
     if len(answers) > 1:
         note = engine.collect(engine.stream_answer(
-            _why_thread + [{'role': 'user', 'content': prompts.SAVE_NOTE_SUMMARY_PROMPT}],
+            _why_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
             temperature=0.2))
-        note = note or answers[-1]          # 总结失败就退回最后一条，别让用户白存
+        if not note:
+            return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
         note = answers[-1]
 
@@ -267,7 +267,7 @@ def analyze_patterns():
     return ndjson(engine.stream_answer(messages, temperature=0.3))
 
 
-# ==================== 以下仍是 MOCK ====================
+# ==================== 单词 ====================
 
 @app.get('/api/words')
 async def words():
@@ -305,71 +305,28 @@ async def word_note(word: str):
     return {'ok': False, 'msg': '生词本里没有这个词'}
 
 
-# 单词解析也是多轮的（查完可以追问），跟 _why_thread 一个道理：
-# 本地单用户程序，一个全局 thread 就够，不做 session 管理。
-_word_thread = []
-
-
-def _remember_word(full):
-    if full:
-        _word_thread.append({'role': 'assistant', 'content': full})
-
-
 @app.post('/api/word/analyze')
 def word_analyze(payload: dict = Body(...)):
-    """查词解析。复用 review.WORD_PARSE_SYSTEM_PROMPT，输出是一整段六段式 markdown。
-
-    云端优先（走 stream_answer）—— 这活要词典知识和推理，
-    本地 4B 给不出可靠的音标、搭配和同义词辨析。
-    """
-    global _word_thread
     word = (payload.get('word') or '').strip()
     if not word:
-        return ndjson(iter([{'error': '（没有收到要查的词）'}]))
-    _word_thread = [
-        {'role': 'system', 'content': review.WORD_PARSE_SYSTEM_PROMPT},
+        return ndjson(iter([{'error': '请先输入单词或短语'}]))
+    return _start(payload, 'word', [
+        {'role': 'system', 'content': prompts.WORD_SYSTEM_PROMPT},
         {'role': 'user', 'content': word},
-    ]
-    return ndjson(engine.stream_answer(_word_thread, temperature=0.3), _remember_word)
-
-
-@app.post('/api/word/followup')
-def word_followup(payload: dict = Body(...)):
-    question = (payload.get('question') or '').strip()
-    if not question:
-        return ndjson(iter([{'error': '（没有收到问题）'}]))
-    if not _word_thread:
-        return ndjson(iter([{'error': '（先查一个词）'}]))
-    # 跟练习页同样的处理：thread 里存原话，发给模型的那份才带约束，
-    # 否则约束会污染上下文，也会被"总结存生词本"当成用户说的话
-    _word_thread.append({'role': 'user', 'content': question})
-    messages = _word_thread[:-1] + [
-        {'role': 'user', 'content': question + prompts.FOLLOWUP_GUARD}
-    ]
-    return ndjson(engine.stream_answer(messages, temperature=0.3), _remember_word)
+    ])
 
 
 @app.post('/api/word/open')
 async def word_open(payload: dict = Body(...)):
-    """打开生词本里已存的词。
-
-    **必须重置服务端的 _word_thread**，把这个词和它的笔记塞进去当上下文。
-    不这么做的话：查了 A 词再打开已存的 B 词，追问会在 A 的上下文里作答，
-    点「总结」更糟 —— 会把 A 的讨论总结后存到 B 的名下。
-    """
-    global _word_thread
     word = (payload.get('word') or '').strip()
-    for w in store.load_words():
-        if w.get('word', '').lower() == word.lower():
-            _word_thread = [
-                {'role': 'system', 'content': review.WORD_PARSE_SYSTEM_PROMPT},
-                {'role': 'user', 'content': w.get('word', '')},
-                {'role': 'assistant', 'content': w.get('usage', '')},
-            ]
-            return {'ok': True, **w,
-                    'stars': w.get('stars') or store.extract_stars(w.get('usage', ''))}
-    _word_thread = []
-    return {'ok': False, 'msg': '生词本里没有这个词'}
+    entry = await word_note(word)
+    if entry.get('ok'):
+        _threads(payload)['word'] = [
+            {'role': 'system', 'content': prompts.WORD_SYSTEM_PROMPT},
+            {'role': 'user', 'content': entry['word']},
+            {'role': 'assistant', 'content': entry.get('usage', '')},
+        ]
+    return entry
 
 
 # ==================== 单词：出题练一练 ====================
@@ -527,28 +484,34 @@ async def word_save(payload: dict = Body(...)):
     usage = (payload.get('usage') or '').strip()
     if not word or not usage:
         return {'ok': False, 'msg': '没有可保存的内容'}
+    if payload.get('only_new') and any(w.get('word', '').casefold() == word.casefold() for w in store.load_words()):
+        return {'ok': True, 'action': 'exists'}
     action = store.save_word(word, usage)
     return {'ok': True, 'action': action, 'note': usage,
             'stars': store.extract_stars(usage)}
 
 
 @app.post('/api/word/save-note')
-async def word_save_note(payload: dict = Body(...)):
+def word_save_note(payload: dict = Body(...)):
     """追问过之后存：先用 REVIEW_WORDS_SYSTEM_PROMPT 把整段讨论总结成笔记。
 
     跟练习页一样，只要追问过就总结 —— 不然存进去的只是最后一条回复，
     前面问出来的东西全丢了。
     """
     word = (payload.get('word') or '').strip()
+    _word_thread = _threads(payload).get('word', [])
+    if not _word_thread or _word_thread[1]['content'].casefold() != word.casefold():
+        return {'ok': False, 'msg': '词条已切换，请重新查询'}
     answers = [m['content'] for m in _word_thread if m['role'] == 'assistant']
     if not word or not answers:
         return {'ok': False, 'msg': '没有可保存的内容'}
 
     if len(answers) > 1:
         note = engine.collect(engine.stream_answer(
-            _word_thread + [{'role': 'user', 'content': review.REVIEW_WORDS_SYSTEM_PROMPT}],
+            _word_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
             temperature=0.2))
-        note = note or answers[-1]
+        if not note:
+            return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
         note = answers[-1]
 
@@ -562,56 +525,24 @@ async def word_save_note(payload: dict = Body(...)):
 
 # ==================== 长难句 ====================
 
-_parse_thread = []
-_parse_sentence = ''
-
-
-def _remember_parse(full):
-    if full:
-        _parse_thread.append({'role': 'assistant', 'content': full})
-
-
 @app.post('/api/parse/analyze')
 def parse_analyze(payload: dict = Body(...)):
-    """句子结构分析。云端优先 —— 拆从句、判语法角色，本地 4B 不够可靠。"""
-    global _parse_thread, _parse_sentence
     sentence = (payload.get('sentence') or '').strip()
     if not sentence:
-        return ndjson(iter([{'error': '（没有收到句子）'}]))
-    _parse_sentence = sentence
-    _parse_thread = [
-        {'role': 'system', 'content': review.SENTENCE_PARSE_SYSTEM_PROMPT},
+        return ndjson(iter([{'error': '请先输入句子'}]))
+    return _start(payload, 'parse', [
+        {'role': 'system', 'content': prompts.PARSE_SYSTEM_PROMPT},
         {'role': 'user', 'content': sentence},
-    ]
-    return ndjson(engine.stream_answer(_parse_thread, temperature=0.3), _remember_parse)
-
-
-@app.post('/api/parse/followup')
-def parse_followup(payload: dict = Body(...)):
-    question = (payload.get('question') or '').strip()
-    if not question:
-        return ndjson(iter([{'error': '（没有收到问题）'}]))
-    if not _parse_thread:
-        return ndjson(iter([{'error': '（先分析一个句子）'}]))
-    # 同练习/单词模块：thread 存原话，发给模型的那份才带约束
-    _parse_thread.append({'role': 'user', 'content': question})
-    messages = _parse_thread[:-1] + [
-        {'role': 'user', 'content': question + prompts.FOLLOWUP_GUARD}
-    ]
-    return ndjson(engine.stream_answer(messages, temperature=0.3), _remember_parse)
+    ])
 
 
 @app.post('/api/parse/save')
-async def parse_save():
-    """用 SUMMARY_PARSE 总结成复习笔记再存。
-
-    那个 prompt 明确要求开头一字不改地引用原句，所以总结里自带原文，
-    不需要额外拼接。
-    """
+def parse_save(payload: dict = Body(...)):
+    _parse_thread = _threads(payload).get('parse', [])
     if not _parse_thread:
         return {'ok': False, 'msg': '还没有可保存的分析'}
     note = engine.collect(engine.stream_answer(
-        _parse_thread + [{'role': 'user', 'content': review.SUMMARY_PARSE}],
+        _parse_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
         temperature=0.2))
     if not note:
         return {'ok': False, 'msg': '总结生成失败'}
@@ -633,80 +564,50 @@ def parse_review():
     return ndjson(engine.stream_answer(messages, temperature=0.3))
 
 
-# ==================== 随便问 ====================
+# ==================== 英语答疑 ====================
 
-# 不含 system 消息 —— 快速/深度两档用的 system prompt 不同，每次请求现拼
-_chat_thread = []
-
-
-def _remember_chat(full):
-    if full:
-        _chat_thread.append({'role': 'assistant', 'content': full})
+def _discussion(payload):
+    history = dialogs.messages(payload)
+    if not history:
+        return []
+    system = prompts.CHAT_SYSTEM_PROMPT
+    preference = str(payload.get('preference') or '').strip()[:1000]
+    if preference:
+        system += '\n用户的学习偏好：' + preference
+    return [{'role': 'system', 'content': system}, *history]
 
 
 @app.post('/api/chat/send')
 def chat_send(payload: dict = Body(...)):
-    """快速 = 本地优先（CASUAL_CHAT_SYSTEM_PROMPT，短平快）
-       深度 = 云端优先（DEEP_ASK_SYSTEM_PROMPT，讲透）"""
-    message = (payload.get('message') or '').strip()
-    if not message:
-        return ndjson(iter([{'error': '（没有收到内容）'}]))
-    deep = payload.get('mode') == 'deep'
-    _chat_thread.append({'role': 'user', 'content': message})
-
-    # 对话太长会拖垮质量也烧额度，只带最近若干轮
-    history = _chat_thread[-12:]
-    system = review.DEEP_ASK_SYSTEM_PROMPT if deep else review.CASUAL_CHAT_SYSTEM_PROMPT
-    messages = [{'role': 'system', 'content': system}] + history
-
-    if deep:
-        events = engine.stream_answer(messages, temperature=0.5)
-    else:
-        events = engine._with_fallback(
-            lambda: engine.stream_local(messages, 0.4),
-            lambda: engine.stream_cloud(messages, 0.4),
-        )
-    return ndjson(events, _remember_chat)
+    discussion = _discussion(payload)
+    if not discussion:
+        return ndjson(iter([{'error': '请先输入问题'}]))
+    return ndjson(engine.stream_answer(discussion, temperature=0.35))
 
 
 @app.post('/api/chat/save')
-async def chat_save():
-    """用 SUMMARY_PROMPT 总结整段对话再存。
-
-    那个 prompt 会先检查 assistant 的回答有没有问题、有错先纠正再总结 ——
-    所以存下来的是修正过的结论，不是原样复述。
-    """
-    if not _chat_thread:
+def chat_save(payload: dict = Body(...)):
+    discussion = _discussion(payload)
+    if not discussion:
         return {'ok': False, 'msg': '还没有可保存的对话'}
     note = engine.collect(engine.stream_answer(
-        _chat_thread + [{'role': 'user', 'content': review.SUMMARY_PROMPT}],
-        temperature=0.2))
+        discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], temperature=0.2))
     if not note:
-        return {'ok': False, 'msg': '总结生成失败'}
+        return {'ok': False, 'msg': '总结失败，请稍后重试'}
     store.save_chat_note(note)
     return {'ok': True, 'note': note}
 
 
-@app.post('/api/chat/clear')
-async def chat_clear():
-    _chat_thread.clear()
-    return {'ok': True}
-
-
-@app.get('/api/lookup/{word}')
-async def lookup(word: str):
-    """MOCK：真实版本打算用本地 ollama 快速出一句释义"""
-    await asyncio.sleep(0.35)
-    return MOCK_LOOKUP.get(word.lower(), {
-        'word': word,
-        'ipa': '/—/',
-        'def': '（占位释义。接真实模型后，这里用本地模型一句话解释。）',
-    })
-
-
-MOCK_LOOKUP = {
-    'subtle': {'word': 'subtle', 'ipa': '/ˈsʌtl/', 'def': '不易察觉的、微妙的。b 不发音。'},
-    'story': {'word': 'story', 'ipa': '/ˈstɔːri/', 'def': '故事、情节。这里指电影的剧情。'},
-    'really': {'word': 'really', 'ipa': '/ˈriːəli/', 'def': '真的、非常。可以直接修饰动词，very 不行。'},
-    'bit': {'word': 'bit', 'ipa': '/bɪt/', 'def': '一点点。a bit 偏英式、更随意；修饰名词要加 of。'},
-}
+@app.post('/api/lookup')
+def lookup(payload: dict = Body(...)):
+    word = (payload.get('word') or '').strip()
+    if not word:
+        return {'ok': False, 'msg': '请先选择英文'}
+    context = str(payload.get('context') or '')[:800]
+    explanation = engine.collect(engine.stream_answer([
+        {'role': 'system', 'content': prompts.LOOKUP_SYSTEM_PROMPT},
+        {'role': 'user', 'content': f'所选：{word}\n上下文：{context}'}
+    ], temperature=0.2))
+    if not explanation:
+        return {'ok': False, 'msg': '暂时查不到释义，可重试或打开剑桥词典'}
+    return {'ok': True, 'word': word, 'def': explanation}
