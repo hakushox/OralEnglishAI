@@ -9,6 +9,13 @@
 """
 
 import json
+import os
+import re
+import tempfile
+from datetime import datetime
+from functools import wraps
+from threading import RLock
+from uuid import uuid4
 
 from save_path import (
     RECORDS,
@@ -20,60 +27,89 @@ from save_path import (
 
 # ---------- 造句记录 ----------
 
-def load_records():
-    """RECORDS 的结构是 [{'draft':..., 'revised':..., 'notes':[...]}, ...]，没有时间戳"""
-    if not RECORDS.exists():
+class ArchiveError(Exception):
+    """保留无法解析的学习资料，避免下一次写入将其清空。"""
+
+
+_lock = RLock()
+
+
+def _locked(fn):
+    @wraps(fn)
+    def call(*args, **kwargs):
+        with _lock:
+            return fn(*args, **kwargs)
+    return call
+
+
+def _load_list(path):
+    if not path.exists():
         return []
     try:
-        data = json.loads(RECORDS.read_text(encoding='utf-8'))
-    except json.JSONDecodeError:
-        print('[store] Oral_English_Exercise.json 解析失败，按空处理')
-        return []
-    # 跟 save_path.migrate_clean_invalid_records() 同样的防御：历史数据混过非字典元素
-    return [i for i in data if isinstance(i, dict)]
+        items = json.loads(path.read_text(encoding='utf-8'))
+    except (ValueError, OSError) as exc:
+        raise ArchiveError from exc
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        raise ArchiveError
+    return items
+
+
+def _replace(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            tmp.close()
+            os.replace(tmp.name, path)
+        finally:
+            tmp.close()
+            if os.path.exists(tmp.name):
+                os.unlink(tmp.name)
+
+
+def _write(path, text):
+    if path.exists():
+        _replace(path.with_name(path.name + '.bak'), path.read_bytes())
+    _replace(path, text.encode('utf-8'))
+
+
+def load_records():
+    return _load_list(RECORDS)
 
 
 def _write_records(records):
-    RECORDS.write_text(
-        json.dumps(records, ensure_ascii=False, indent=4), encoding='utf-8')
+    _write(RECORDS, json.dumps(records, ensure_ascii=False, indent=4))
 
 
-def append_record(draft, revised, notes=None):
-    """新增一条，对应终端版的 write_json()"""
+@_locked
+def append_record(draft, revised, notes=None, *, record_id='', minimal='', scene=''):
     records = load_records()
-    records.append({'draft': draft, 'revised': revised, 'notes': notes or []})
+    if record_id and any(r.get('record_id') == record_id for r in records):
+        return len(records)
+    records.append({'draft': draft, 'revised': revised, 'notes': notes or [],
+                    'record_id': record_id or uuid4().hex, 'minimal': minimal,
+                    'scene': scene, 'time': datetime.now().strftime('%Y-%m-%d %H:%M')})
     _write_records(records)
     return len(records)
 
 
-def add_note(revised, note, draft=''):
-    """把一段「为什么这么改」的分析挂到对应记录上。
-
-    按 revised 匹配（跟终端版一致）。找不到就新建一条，避免分析白写 ——
-    新建时必须带上 draft，否则用户没先点「存进档案」就直接存分析的话，
-    档案里会多出一条原句为空的残缺记录。
-    """
+@_locked
+def add_note(revised, note, draft='', *, record_id='', minimal='', scene=''):
     records = load_records()
-    for item in records:
-        if item.get('revised') == revised:
+    for item in reversed(records):
+        if record_id and item.get('record_id') != record_id:
+            continue
+        if item.get('revised') == revised and item.get('draft') == draft:
             item.setdefault('notes', []).append(note)
             _write_records(records)
             return True
-    records.append({'draft': draft, 'revised': revised, 'notes': [note]})
-    _write_records(records)
+    append_record(draft, revised, [note], record_id=record_id, minimal=minimal, scene=scene)
     return False
 
 
-# ---------- 单词本 ----------
-
 def load_words():
-    if not WORDS_SUMMARY_LOG.exists():
-        return []
-    try:
-        data = json.loads(WORDS_SUMMARY_LOG.read_text(encoding='utf-8'))
-    except json.JSONDecodeError:
-        return []
-    return [i for i in data if isinstance(i, dict)]
+    return _load_list(WORDS_SUMMARY_LOG)
 
 
 def extract_stars(text):
@@ -82,11 +118,11 @@ def extract_stars(text):
     必须单独存成字段：追问后存档会先走 REVIEW_WORDS_SYSTEM_PROMPT 总结，
     而那个 prompt 不要求保留星级，一总结就丢了。
     """
-    import re
     m = re.search(r'★+☆*', text or '')
     return m.group(0) if m else ''
 
 
+@_locked
 def save_word(word, usage, stars=''):
     """存/覆盖一个词的笔记。
 
@@ -94,9 +130,8 @@ def save_word(word, usage, stars=''):
     问要不要覆盖，在服务进程里会把请求永久挂住。这里直接覆盖，
     界面上会显示存了什么，用户能自己判断。
     """
-    import datetime
     words = load_words()
-    stamp = datetime.datetime.now().strftime('%Y-%m-%d %H:%M')
+    stamp = datetime.now().strftime('%Y-%m-%d %H:%M')
     stars = stars or extract_stars(usage)
     for item in words:
         if item.get('word', '').lower() == word.lower():
@@ -114,6 +149,7 @@ def save_word(word, usage, stars=''):
     return 'created'
 
 
+@_locked
 def set_proficiency(word, proficiency, issue):
     """测验结束后把熟练度和问题点写回生词本。
 
@@ -139,7 +175,7 @@ def _load_md_entries(path):
         return []
     raw = path.read_text(encoding='utf-8')
     entries = []
-    for block in raw.split('\n## '):
+    for block in re.split(r'\n## (?=\d{4}-\d\d-\d\d )', raw):
         block = block.strip()
         if not block:
             continue
@@ -155,14 +191,11 @@ def _write_md_entries(path, entries):
     格式很简单（反复追加 '\n## 时间戳\n正文\n'），所以解析-重建是无损的，
     但这是终端版也在追加的文件，改之前跑过往返一致性检查。
     """
-    path.write_text(
-        ''.join(f'\n## {e["when"]}\n{e["body"]}\n' for e in entries),
-        encoding='utf-8')
+    _write(path, ''.join(f'\n## {e["when"]}\n{e["body"]}\n' for e in entries))
 
 
 def _write_words(words):
-    WORDS_SUMMARY_LOG.write_text(
-        json.dumps(words, ensure_ascii=False, indent=4), encoding='utf-8')
+    _write(WORDS_SUMMARY_LOG, json.dumps(words, ensure_ascii=False, indent=4))
 
 
 # ---------- 追加两个 md 笔记 ----------
@@ -170,11 +203,13 @@ def _write_words(words):
 # save_path 里这两个函数是纯追加、没有交互式 prompt()，可以安全复用
 # （不像 save_word_summary 会弹确认把请求挂死）。
 
+@_locked
 def save_parse_note(text):
     from save_path import save_parse_summary
     save_parse_summary(text)
 
 
+@_locked
 def save_chat_note(text):
     from save_path import save_chat_summary
     save_chat_summary(text)
@@ -206,6 +241,7 @@ def _source(kind):
     return None, None
 
 
+@_locked
 def delete_item(kind, index):
     read, write = _source(kind)
     if read is None:
@@ -219,6 +255,7 @@ def delete_item(kind, index):
     return True
 
 
+@_locked
 def restore_last():
     global _last_deleted
     if _last_deleted is None:
@@ -247,9 +284,7 @@ def _first_line(text, limit=60):
 def archive_items(kind='all'):
     """把四类记录合成前端要的卡片列表。
 
-    造句记录没有时间戳（RECORDS 的结构里就没存），所以显示序号而不是时间，
-    并且统一排在最前面 —— 没有时间就没法跟其它三类按时间混排。
-    要改成时间排序得给 RECORDS 加字段，涉及老用户存量数据迁移，暂不动。
+    新练习显示时间，老记录保留序号。无须改写已有文件。
     """
     items = []
 
@@ -260,7 +295,8 @@ def archive_items(kind='all'):
         note = (r.get('notes') or [None])[-1]
         items.append({
             'kind': 'draft', 'kindLabel': '造句', 'id': real,
-            'when': f'第 {real + 1} 条',
+            'when': r.get('time') or f'第 {real + 1} 条',
+            'minimal': r.get('minimal', ''), 'scene': r.get('scene', ''),
             'old': r.get('draft') or '',
             'title': r.get('revised') or '',
             'note': note or '',
@@ -270,7 +306,7 @@ def archive_items(kind='all'):
     for wi, w in enumerate(load_words()):
         detail = w.get('usage') or ''
         if w.get('proficiency') is not None:
-            detail = f"熟练度 {w['proficiency']}/4 · " + detail
+            detail = f"熟练度 {w['proficiency']}/5 · " + detail
         timed.append({
             'kind': 'word', 'kindLabel': '单词', 'id': wi,
             'when': w.get('time', ''),
