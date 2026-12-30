@@ -144,56 +144,6 @@ function renderDiff(draft, revised) {
 }
 
 /* ========== 语音播放 + 跟读高亮 ========== */
-let litTimers = [];
-let curAudio = null;
-const ttsCache = new Map();   // 同一句重复播不重新合成
-
-function clearLit(el) {
-  litTimers.forEach(clearTimeout);
-  litTimers = [];
-  $$('.w', el).forEach((w) => w.classList.remove('lit'));
-}
-
-async function speak(el, text, btn) {
-  if (!text || !text.trim()) return;
-  if (curAudio) { curAudio.pause(); curAudio = null; }
-  clearLit(el);
-
-  let data = ttsCache.get(text);
-  if (!data) {
-    const label = btn.textContent;
-    btn.textContent = '合成中…';
-    btn.disabled = true;
-    try {
-      data = await (await fetch('/api/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text }),
-      })).json();
-    } finally {
-      btn.textContent = label;
-      btn.disabled = false;
-    }
-    if (!data.ok) { msg(data.msg || '语音合成失败'); return; }
-    ttsCache.set(text, data);
-  }
-
-  const audio = new Audio('data:audio/mpeg;base64,' + data.audio);
-  curAudio = audio;
-
-  // 用 edge-tts 的 WordBoundary 时间戳对齐高亮，不再是假定时器
-  const words = $$('.w', el);
-  const n = Math.min(words.length, data.marks.length);
-  for (let i = 0; i < n; i++) {
-    litTimers.push(setTimeout(() => {
-      words.forEach((x) => x.classList.remove('lit'));
-      words[i].classList.add('lit');
-    }, data.marks[i].offset_ms));
-  }
-  audio.addEventListener('ended', () => clearLit(el));
-  audio.play().catch(() => msg('播放被浏览器拦截了，点一下页面再试'));
-}
-
 function msg(text) {
   const box = $('#p-msg');
   if (!box) return;
@@ -209,6 +159,7 @@ $$('.nav button').forEach((b) => {
     b.classList.add('on');
     $('#v-' + b.dataset.view).classList.add('on');
     closePop();
+    stopSpeech();
     if (b.dataset.view === 'archive') loadArchive('all');
     if (b.dataset.view === 'word') refreshWordCount();   // 只更新计数，不自动打开某个词
     if (b.dataset.view === 'parse') refreshParseCount();
@@ -234,7 +185,7 @@ function setStage(n) {
 }
 
 function resetStage() {
-  if (curAudio) { curAudio.pause(); curAudio = null; }
+  stopSpeech();
   state = { draft: '', revised: '' };
   $('#p-input').value = '';
   $('#p-draft').innerHTML = '';

@@ -363,9 +363,17 @@
     <div id="a-list"></div>
   </section>
 
+  <div id="sound-bar" hidden>
+    <span id="sound-state" role="status"></span>
+    <select id="speed" aria-label="朗读速度">
+      <option value="0.75">慢速</option><option value="1" selected>原速</option><option value="1.2">加速</option>
+    </select>
+    <button class="pill" id="silence" data-tip="停止当前朗读或取消合成">停止</button>
+  </div>
   <div id="toast"></div>
 
 </div>
+<script src="/static/speech.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
