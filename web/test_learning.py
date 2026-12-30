@@ -23,6 +23,9 @@ class LearningTests(unittest.TestCase):
         self.assertEqual('groq / m · 余 0次/日 · 余 123T/分', engine.source_label('groq', 'm', headers))
         self.assertEqual('cloudflare / m', engine.source_label('cloudflare', 'm', headers))
         self.assertEqual('groq / m', engine.source_label('groq', 'm', {}))
+        headers.update({'x-ratelimit-reset-requests': '2m59.56s', 'x-ratelimit-reset-tokens': '未知'})
+        self.assertEqual('groq / m · 余 0次/日（重置需 2m59.56s） · 余 123T/分',
+                         engine.source_label('groq', 'm', headers))
 
     def test_archive_preview(self):
         text = '## 原句\n' + 'a long sentence ' * 10 + 'ends here.'

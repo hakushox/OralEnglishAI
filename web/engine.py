@@ -15,6 +15,8 @@
     {'error':  '提示'}           彻底失败，没有任何正文
 """
 
+import re
+
 import ollama
 
 import review
@@ -72,6 +74,9 @@ def source_label(name, model, headers):
             value = str(headers.get('x-ratelimit-remaining-' + key, '')).strip()
             if value.isdecimal():
                 parts.append(f'余 {value}{unit}')
+                reset = str(headers.get('x-ratelimit-reset-' + key, '')).strip()
+                if re.fullmatch(r'(?:[0-9]+(?:\.[0-9]+)?(?:ms|s|m|h|d))+', reset):
+                    parts[-1] += f'（重置需 {reset}）'
     return ' · '.join(parts)
 
 
@@ -221,7 +226,6 @@ def collect_json(events):
     解析不出来返回 None，由调用方兜底 —— 不要让整个流程卡死在一次格式抽风上。
     """
     import json
-    import re
     raw = collect(events)
     if not raw:
         return None

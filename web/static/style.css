@@ -768,7 +768,7 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 
 /* ============ 悬停提示 ============ */
 .tip {
-  position: absolute; z-index: 60; max-width: 280px;
+  position: absolute; z-index: 100; max-width: min(310px, 90vw); white-space: pre-line; overflow-wrap: anywhere;
   background: var(--surface-2); border: 0.5px solid var(--border);
   border-radius: 8px; padding: 8px 11px;
   font-size: 12px; line-height: 1.6; color: var(--text-2);
@@ -1031,3 +1031,8 @@ button[aria-busy=true] { color: var(--accent); }
   .diagnostics button { padding:14px; font-size:16px; }
   .diagnostics small { display:inline-block; vertical-align:middle; margin:0 0 0 10px; max-width:48%; font-size:12px; }
 }
+
+.origin[data-tip] { cursor:help; width:fit-content; max-width:100%; text-decoration:underline dotted;
+  text-underline-offset:3px; text-decoration-color:var(--text-5); }
+#c-bubbles .origin[data-tip] { flex:0 1 auto; }
+#p-src.origin[data-tip] { margin-left:auto; }

@@ -42,12 +42,23 @@ function sourceText(source) {
     .replace(/ \/ (?:[^/ ]+\/)+/, ' · ').replace(' / ', ' · ').replace(/-mlx$/, '');
 }
 
+// 历史对话也使用生成时的额度，避免用当前余额覆盖旧记录。
+function setOrigin(tag, source) {
+  const [model, ...quota] = source.split(' · ');
+  tag.textContent = sourceText(model);
+  delete tag.dataset.tip;
+  if (/^(本地|ollama)\s*\//i.test(model)) return;
+  const details = quota.map(line => line.replace(/余 (\d+)次\/日/, '当日剩余 $1 次')
+    .replace(/余 (\d+)T\/分/, '当分钟剩余 $1 Token'));
+  tag.dataset.tip = model + '\n' + (details.length ?
+    '生成时的额度快照\n' + details.join('\n') : '本次回复未提供剩余额度');
+}
+
 function stamp(element, source) {
   if (!source || !element) return;
   const tag = document.createElement('small');
   tag.className = 'origin';
-  tag.textContent = sourceText(source);
-  tag.dataset.tip = source + '（生成时的快照）';
+  setOrigin(tag, source);
   element.append(tag);
 }
 
@@ -242,6 +253,7 @@ function resetStage() {
   $('#p-revised').innerHTML = '';
   $('#p-thread').innerHTML = '';
   $('#p-src').textContent = '';
+  delete $('#p-src').dataset.tip;
   msg('');
   $('#p-save').textContent = '等待批改';
   $('#p-save').disabled = false;
@@ -273,6 +285,7 @@ async function correct() {
   $('#min-title').textContent = '最小修改';
   $('#natural-title').textContent = state.scene + ' · 地道版';
   $('#p-src').textContent = '';
+  delete $('#p-src').dataset.tip;
   $('#p-why').disabled = true;
   $('#p-input').value = '';
   setStage(2);
@@ -300,10 +313,7 @@ async function correct() {
     if (attempt !== state) return;
     if (m.delta) state.revised = m.delta;
     if (m.minimal) state.minimal = m.minimal;
-    if (m.source) {
-      $('#p-src').textContent = sourceText(m.source);
-      $('#p-src').dataset.tip = m.source + '（生成时的快照）';
-    }
+    if (m.source) setOrigin($('#p-src'), m.source);
     error = m.warn || m.error || error;
   });
   if (attempt !== state) return;
@@ -1758,7 +1768,7 @@ document.addEventListener('mouseover', (e) => {
   if (!el || el === tipFor) return;
   hideTip();
   tipFor = el;
-  tipTimer = setTimeout(() => { if (tipFor === el) showTip(el); }, 1000);
+  tipTimer = setTimeout(() => { if (tipFor === el) showTip(el); }, el.matches('.origin') ? 180 : 1000);
 });
 document.addEventListener('mouseout', (e) => {
   const el = e.target.closest && e.target.closest('[data-tip]');
