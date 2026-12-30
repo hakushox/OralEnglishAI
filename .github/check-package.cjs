@@ -11,15 +11,20 @@ async function check() {
   });
   const base = 'http://127.0.0.1:8790';
   try {
-    for (let i = 0; i < 90; i++) {
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
       if (app.exitCode !== null || app.signalCode) throw Error('应用提前退出');
-      const home = await fetch(base, {signal:AbortSignal.timeout(3000)}).catch(() => null);
-      if (!home) { await sleep(1000); continue; }
-      if (!home.ok || !(await home.text()).includes('id="v-word"')) throw Error('单词首页异常');
+      // 冷启动可能先响应请求头，等首页正文读完才算就绪。
+      const home = await fetch(base, {signal:AbortSignal.timeout(15000)})
+        .then(response => response.ok ? response.text() : null).catch(() => null);
+      if (home === null) { await sleep(1000); continue; }
+      if (!home.includes('id="v-word"')) throw Error('单词首页异常');
       for (const path of ['/static/app.js','/static/review.js','/static/logo.svg','/api/archive?filter=all']) {
-        const response = await fetch(base + path, {signal:AbortSignal.timeout(5000)});
+        const response = await fetch(base + path, {signal:AbortSignal.timeout(20000)});
         if (!response.ok) throw Error('访问失败 ' + path);
-        if (path.startsWith('/api/') && !Array.isArray(await response.json())) throw Error('档案异常');
+        const body = await response.text();
+        if (!body.length) throw Error('内容为空 ' + path);
+        if (path.startsWith('/api/') && !Array.isArray(JSON.parse(body))) throw Error('档案异常');
       }
       console.log('打包程序的首页、静态资源和档案接口均可用');
       return;
