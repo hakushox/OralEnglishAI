@@ -16,6 +16,7 @@
   <path fill="var(--accent)" d="M24 2C11 2 2 10 2 23c0 7 3 12 8 16l-2 7 12-4c2 .4 4 .5 6 .5C38 42.5 46 34 46 22S37 2 24 2Z"/>
   <path d="M34 13c-7-4-17-2-18 4-1 7 18 3 16 11-1 6-12 8-19 3" fill="none" stroke="var(--bg)" stroke-width="4.8" stroke-linecap="round"/>
 </svg>SpeakNatural</strong>
+    <button id="system-open" class="pill" data-tip="安装本地模型、启用语音或检查更新">设置与更新</button>
     <label class="palette"><span>配色</span>
       <select aria-label="选择主题配色" id="theme">
         <option value="paper">原纸 · 自动</option>
@@ -36,7 +37,36 @@
   </nav>
 
   <!-- 环境提示条：语音模型在下载 / 没装 ollama。没话说时完全不占位置 -->
+  <div id="restart-note" hidden></div>
   <div id="sysbar"></div>
+  <dialog id="system-panel">
+    <div class="row"><h2>设置与更新</h2>
+      <button class="pill" id="system-close" data-tip="返回当前学习页面">关闭</button></div>
+    <section>
+      <strong>本地英语模型</strong>
+      <p id="model-state">正在检测 Ollama…</p>
+      <div class="row">
+        <a id="ollama-link" class="pill" target="_blank" rel="noopener noreferrer" href="https://ollama.com/download">安装 Ollama ↗</a>
+        <button class="pill acc" id="model-install" data-tip="通过本机 Ollama 下载并安装英语模型" hidden>下载模型</button>
+        <button class="pill" id="model-refresh" data-tip="安装并启动 Ollama 后，重新检测模型">重新检测</button>
+      </div>
+    </section>
+    <section>
+      <strong>语音输入 · 可选</strong>
+      <p id="voice-state">录音转写使用本机 Whisper，朗读无需安装。</p>
+      <button id="voice-enable" class="pill" data-tip="查看模型大小和语音隐私说明，确认后才加载">启用语音输入</button>
+    </section>
+    <section>
+      <strong id="system-version">SpeakNatural</strong>
+      <p id="update-state" role="status"></p>
+      <div class="row">
+        <button class="pill" id="update-check" data-tip="在 GitHub 检查是否有更新的稳定版">检查更新</button>
+        <button class="pill acc" hidden id="update-install" data-tip="校验下载内容后启动系统安装器">下载更新</button>
+        <a class="pill" href="https://github.com/hakushox/OralEnglishAI/releases/latest" target="_blank" rel="noopener noreferrer">发布页 ↗</a>
+        <button class="pill" id="system-stop" data-tip="停止本机服务，所有页面将暂时断开">退出程序</button>
+      </div>
+    </section>
+  </dialog>
 
   <!-- ==================== 练习 ====================
        递进式：data-stage 控制阶段，交互项靠"浮现"而不是常驻按钮。
@@ -426,9 +456,11 @@
   <div id="toast"></div>
 
 </div>
+<footer class="version-line"><button id="version-label" data-tip="查看版本、启动时间和端口">SpeakNatural</button></footer>
 <script src="/static/speech.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/review.js"></script>
 <script src="/static/dialogs.js"></script>
+<script src="/static/setup.js"></script>
 </body>
 </html>

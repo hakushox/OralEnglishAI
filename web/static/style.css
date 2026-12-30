@@ -1036,3 +1036,21 @@ button[aria-busy=true] { color: var(--accent); }
   text-underline-offset:3px; text-decoration-color:var(--text-5); }
 #c-bubbles .origin[data-tip] { flex:0 1 auto; }
 #p-src.origin[data-tip] { margin-left:auto; }
+
+/* 本机设置与版本提醒 */
+#system-panel { width:min(530px,94vw); max-height:90vh; padding:22px; background:var(--surface);
+ color:var(--text); border:1px solid var(--border); border-radius:18px; }
+#system-panel::backdrop { background:#05060a99; }
+#system-panel h2 { margin:0 auto 0 0; font-size:21px; }
+#system-panel section { margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
+#system-panel p { color:var(--text-3); font-size:14px; line-height:1.6; }
+#system-panel a { text-decoration:none; }
+#system-panel [hidden], #restart-note[hidden] { display:none; }
+#restart-note { padding:14px; background:var(--accent-bg); color:var(--accent); }
+.version-line { text-align:center; margin:28px auto; }
+.version-line button { color:var(--text-4); font-size:12px; }
+#system-open { font-size:13px; }
+@media (max-width:600px) {
+  .mast #system-open { order:4; font-size:12px; padding:5px 9px; }
+  #sysbar.on { flex-wrap:wrap; }
+}

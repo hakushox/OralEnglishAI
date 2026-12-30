@@ -1,0 +1,74 @@
+"""发行版入口、用户授权和安装包校验。只用本机临时目录及模拟响应。"""
+import hashlib
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+
+from web import runtime, stt, updates
+from web.server import app
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.client = TestClient(app, base_url='http://127.0.0.1:8790')
+        self.addCleanup(self.client.close)
+        self.headers = {'origin': 'http://127.0.0.1:8790', 'x-speaknatural': runtime.INSTANCE}
+
+    def test_voice_requires_consent(self):
+        with patch.object(stt, 'warm') as warm, patch.object(stt, 'get_model') as load, \
+                patch('web.setup.detect', return_value=False):
+            self.assertEqual('idle', self.client.get('/api/env').json()['stt']['phase'])
+            self.assertFalse(self.client.post('/api/transcribe', files={'audio': ('a.webm', b'ab')}).json()['ok'])
+            for endpoint in ('voice/enable', 'exit', 'model/install', 'update/install'):
+                self.assertEqual(403, self.client.post('/api/' + endpoint, json={}).status_code)
+            warm.assert_not_called()
+            load.assert_not_called()
+            self.assertTrue(self.client.post('/api/voice/enable', headers=self.headers).json()['ok'])
+            warm.assert_called_once()
+
+    def test_no_second_instance(self):
+        with patch.object(runtime, 'SAVE_DIR', self.folder), patch.object(runtime, 'probe', return_value=None):
+            with runtime.single_instance(8790, lambda port: port) as first:
+                self.assertEqual(8790, first)
+                with patch.object(runtime, 'probe', return_value=runtime.info()), \
+                        patch.object(runtime.webbrowser, 'open') as launch:
+                    with runtime.single_instance(8790, lambda port: port) as other:
+                        self.assertIsNone(other)
+                    launch.assert_called_once_with('http://127.0.0.1:8790/')
+            with runtime.single_instance(8790, lambda port: port) as fresh:
+                self.assertEqual(8790, fresh)
+
+    def test_stable_release_only(self):
+        self.assertIsNone(updates.select_release({'tag_name': 'v1.3.8'}, 'win32'))
+        self.assertIsNone(updates.select_release({'tag_name': 'v' + updates.VERSION}, 'darwin'))
+        for platform, suffix in [('darwin', 'macOS-arm64.dmg'), ('win32', 'Windows-x64.exe')]:
+            name = 'SpeakNatural-v99.0.0-' + suffix
+            asset = {'name': name, 'size': 3, 'digest': 'sha256:' + 'a'*64,
+                     'browser_download_url': f'https://github.com/{updates.REPO}/releases/download/v99.0.0/{name}'}
+            release = {'tag_name':'v99.0.0', 'assets':[asset]}
+            self.assertEqual(name, updates.select_release(release, platform)['name'])
+            for invalid in [{'digest':None}, {'browser_download_url':'https://example.org'}, {'size':0}]:
+                with self.assertRaises(ValueError):
+                    updates.select_release(dict(release, assets=[dict(asset, **invalid)]), platform)
+
+    def test_verify_download(self):
+        url = 'https://github.com/example'
+        asset = dict(url=url, size=3, digest=hashlib.sha256(b'abc').hexdigest())
+        for index, data in enumerate((b'abc', b'xyz', b'ab', b'abcd')):
+            target = self.folder / str(index)
+            with patch.object(httpx, 'stream') as stream:
+                stream.return_value.__enter__.return_value = httpx.Response(
+                    200, content=data, request=httpx.Request('GET', url))
+                if not index:
+                    updates.download(asset, target)
+                    self.assertEqual(data, target.read_bytes())
+                else:
+                    with self.assertRaises(ValueError):
+                        updates.download(asset, target)

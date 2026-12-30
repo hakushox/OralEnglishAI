@@ -29,6 +29,11 @@ _local_model = None
 _local_checked = False
 
 
+def set_local_model(name):
+    global _local_model, _local_checked
+    _local_model, _local_checked = name, True
+
+
 def get_local_model():
     """返回可用的本地 ollama 模型名，没有就返回 None。
 
@@ -50,7 +55,8 @@ def get_local_model():
 
 def _combos():
     """把 PROVIDERS 拍平成 [(供应商名, client, 模型名), ...]，按配置顺序轮询"""
-    return [(p['name'], p['client'], m) for p in review.PROVIDERS for m in p['models']]
+    return [(p['name'], p['client'], m) for p in review.PROVIDERS for m in p['models']
+            if p['client'].api_key and 'PLACEHOLDER-NO-CLOUD-KEY' not in p['client'].api_key]
 
 
 _start = 0   # 上次成功的位置，下次从这儿开始，避免每次都从挂掉的那家试起

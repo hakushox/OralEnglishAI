@@ -21,13 +21,15 @@ from fastapi.staticfiles import StaticFiles
 
 import review
 
-from web import dialogs, bundle, engine, prompts, stt, store, tts
+from web import dialogs, bundle, engine, prompts, stt, store, tts, setup, updates
 
 # 不能写 Path(__file__).parent —— 打包后 __file__ 在 archive 里，目录并不存在
 STATIC_DIR = bundle.resource('web', 'static')
 
 app = FastAPI(title='SpeakNatural')
 app.include_router(dialogs.router)
+app.include_router(setup.router)
+app.include_router(updates.router)
 
 
 @app.exception_handler(store.ArchiveError)
@@ -50,8 +52,6 @@ class NoCacheStatic(StaticFiles):
 
 app.mount('/static', NoCacheStatic(directory=STATIC_DIR), name='static')
 
-# 后台预热 whisper：模型加载要十几秒，等用户第一次录音才加载体验很差
-stt.warm()
 
 
 @app.get('/')
@@ -187,14 +187,7 @@ def save_note(payload: dict = Body(...)):
 
 @app.get('/api/env')
 def env():
-    """运行环境自检，前端进页面就问一次、语音模型没就绪时接着轮询。
-
-    两件事用户必须知道，否则会把「缺东西」当成「程序坏了」：
-    语音模型是否还在下载（约 1.5G，不随包分发），本机有没有 ollama
-    （没有的话纠正会走云端，要联网）。写成 def 走线程池 ——
-    get_local_model() 第一次会 subprocess 跑 ollama list。
-    """
-    return {'stt': stt.status(), 'local_model': engine.get_local_model()}
+    return setup.environment()
 
 
 @app.post('/api/transcribe')
@@ -205,6 +198,8 @@ def transcribe(audio: UploadFile = File(...), lang: str = Form('en')):
     传 auto 则让模型自己判断。写成 def（非 async）是有意的 ——
     转写是 CPU 密集且阻塞的，FastAPI 会把同步端点放进线程池，不会卡住事件循环。
     """
+    if not stt.ready():
+        return {'ok': False, 'msg': '请先启用语音输入并等待模型就绪。'}
     suffix = Path(audio.filename or 'rec.webm').suffix or '.webm'
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as f:
         f.write(audio.file.read())

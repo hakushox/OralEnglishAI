@@ -18,7 +18,6 @@ import os
 import socket
 import sys
 import threading
-import webbrowser
 
 import uvicorn
 
@@ -59,19 +58,21 @@ def pick_port(preferred=PORT, tries=20):
 def main():
     from web.server import app          # 见文件头：必须真 import
 
-    port = pick_port()
-    url = f'http://{HOST}:{port}'
-    if port != PORT:
-        print(f'[!] {PORT} 端口被占用了，改用 {port}')
-    print(f'SpeakNatural 已启动 → {url}  (Ctrl+C 退出)')
-    print('这个窗口是程序本体，关掉它程序就停了。')
-
-    threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    try:
-        uvicorn.run(app, host=HOST, port=port, log_level='warning')
-    except KeyboardInterrupt:
-        pass
-    print('已退出。')
+    from web import runtime
+    with runtime.single_instance(PORT, pick_port) as port:
+        if port is None:
+            return
+        url = f'http://{HOST}:{port}'
+        print(f'SpeakNatural {runtime.VERSION} 已启动 → {url}  (Ctrl+C 退出)')
+        print('这个窗口是程序本体，关掉它程序就停了。')
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level='warning'))
+        runtime.shutdown = lambda: setattr(server, 'should_exit', True)
+        threading.Thread(target=runtime.open_ready, args=(server, url), daemon=True).start()
+        try:
+            server.run()
+        except KeyboardInterrupt:
+            pass
+        print('已退出。')
 
 
 if __name__ == '__main__':

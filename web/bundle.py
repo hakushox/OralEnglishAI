@@ -21,3 +21,10 @@ def resource(*parts):
     """取随包分发的资源路径。参数按仓库根目录的相对路径给，如 resource('web', 'static')"""
     base = Path(sys._MEIPASS) if frozen() else Path(__file__).resolve().parent.parent
     return base.joinpath(*parts)
+
+
+def installed():
+    """Windows 嵌入式运行时和 PyInstaller 都是安装版。"""
+    return frozen() or (sys.platform == 'win32' and
+                        (Path(sys.executable).parent / 'python313._pth').is_file() and
+                        resource('SpeakNatural.install').is_file())

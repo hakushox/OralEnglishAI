@@ -10,9 +10,9 @@
 
 模型是懒加载 + 常驻内存的：large-v3-turbo 在 CPU 上加载要十几秒，
 既不能放模块顶层（会把服务启动拖成十几秒），也不能每次请求重载。
-服务起来后会在后台线程预热，所以用户第一次录音时通常已经就绪。
+仅用户确认启用后才在后台加载，启动和转写请求都不能触发下载。
 
-模型文件（约 1.5G）**不随包分发**，第一次运行要从 HuggingFace 下载。
+模型文件（约 1.5G）**不随包分发**，确认后从 HuggingFace 下载。
 所以这里除了「加载中」还要区分出「下载中」并给出百分比 —— 十几秒的加载可以
 让用户干等，十几分钟的下载不行，不说清楚会被当成程序卡死。
 """
@@ -123,9 +123,17 @@ def get_model():
     return _model
 
 
+_start_lock = threading.Lock()
+
+
 def warm():
-    """后台预热。守护线程，不拖慢服务启动，也不阻止退出。"""
-    threading.Thread(target=get_model, daemon=True).start()
+    """仅从经确认的启用入口调用。重复点击不创建额外的下载线程。"""
+    global _phase
+    with _start_lock:
+        if _phase not in ('idle', 'error'):
+            return
+        _phase = 'loading'
+        threading.Thread(target=get_model, daemon=True).start()
 
 
 def ready():
@@ -136,6 +144,8 @@ def status():
     """给前端的状态。phase 决定提示条说什么，percent 只在下载时有意义。"""
     if _model is not None:
         return {'ready': True, 'phase': 'ready', 'percent': 100, 'msg': ''}
+    if _phase == 'idle':
+        return {'ready': False, 'phase': 'idle', 'cached': downloaded(), 'msg': '语音输入未启用'}
     if _phase == 'downloading':
         pct = min(99, int(_downloaded_bytes() * 100 / MODEL_BYTES))
         return {'ready': False, 'phase': 'downloading', 'percent': pct,
@@ -156,7 +166,7 @@ def transcribe(path, language='en'):
     vad_filter 会切掉静音段 —— 浏览器录音前后往往有一两秒空白，
     不过滤的话模型容易在空白处产生幻觉输出。
     """
-    model = get_model()
+    model = _model
     if model is None:
         return '', status()['msg']
     try:

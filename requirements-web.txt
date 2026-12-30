@@ -11,6 +11,9 @@ fastapi==0.141.1
 uvicorn==0.53.0
 python-multipart==0.0.32   # 语音转写要接收 multipart 上传
 
+# 更新检查与本机服务探测
+httpx>=0.27,<0.29
+
 # 模型调用
 openai==2.44.0             # 云端（groq / cloudflare 都走 OpenAI 兼容接口）
 ollama==0.6.2              # 本地兜底
