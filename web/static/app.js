@@ -188,6 +188,14 @@ function msg(text) {
   if (text) setTimeout(() => { if (box.textContent === text) box.textContent = ''; }, 4000);
 }
 
+const palette = $('#theme');
+palette.value = document.documentElement.dataset.theme;
+palette.onchange = () => {
+  document.documentElement.dataset.theme = palette.value;
+  localStorage.setItem('sn-theme', palette.value);
+  palette.blur();
+};
+
 /* ========== 导航 ========== */
 $$('.nav button').forEach((b) => {
   b.addEventListener('click', () => {

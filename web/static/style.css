@@ -30,6 +30,32 @@
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
 }
 
+/* 主题只覆盖基础色，强调色的深浅由当前底色推导。 */
+:root[data-theme="sage"] {
+  color-scheme:light; --bg:#f2f6ed; --surface:#fdfff9; --text:#193b32; --accent:#12634d;
+}
+:root[data-theme="blue"] {
+  color-scheme:light; --bg:#eff4fb; --surface:#fff; --text:#172d49; --accent:#285eb0;
+}
+:root[data-theme="night"] {
+  color-scheme:dark; --bg:#161523; --surface:#211f33; --text:#f3efff; --accent:#c4acff;
+}
+:root[data-theme="ink"] {
+  color-scheme:dark; --bg:#101212; --surface:#1b1e1d; --text:#faf6e9; --accent:#e9bf71;
+}
+:root[data-theme]:not([data-theme="paper"]) {
+  --sunken:color-mix(in srgb,var(--bg) 94%,#000);
+  --surface-2:color-mix(in srgb,var(--surface) 92%,var(--text));
+  --border:color-mix(in srgb,var(--text) 19%,var(--bg));
+  --text-2:color-mix(in srgb,var(--text) 91%,var(--bg));
+  --text-3:color-mix(in srgb,var(--text) 76%,var(--bg));
+  --text-4:color-mix(in srgb,var(--text) 70%,var(--bg));
+  --text-5:color-mix(in srgb,var(--text) 65%,var(--bg));
+  --accent-dim:var(--accent); --accent-hi:color-mix(in srgb,var(--accent) 80%,var(--text));
+  --accent-bg:color-mix(in srgb,var(--accent) 11%,var(--bg));
+  --accent-bg-2:color-mix(in srgb,var(--accent) 18%,var(--bg));
+}
+
 * { box-sizing: border-box; }
 
 body {
@@ -48,7 +74,17 @@ body {
 .mast, .mast strong, .nav button, #book-link, #feature-play { display: flex; align-items: center; gap: 9px; }
 .mast { justify-content: space-between; border-bottom: 2px solid var(--text); padding: 17px 0 14px; }
 .mast strong { font: bold 24px var(--serif); letter-spacing: -1px; }
-.mast strong span { color: var(--accent); font: 26px/1 var(--font); }
+.monogram { width:34px; height:34px; }
+.palette {margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-3);}
+#theme {font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px;}
+#book-link {margin-left:12px;}
+@media(max-width:560px){
+  .palette span {display:none;}
+  .mast {flex-wrap:wrap;gap:5px;}
+  .mast #book-link {margin-left:0;font-size:0;gap:0;width:32px;justify-content:center;}
+  .monogram {width:28px;height:28px;}
+  #theme {padding:5px;font-size:12px;}
+}
 .mast, .nav, .featured h2 { user-select: none; }
 #book-link, .featured button, #recent-words button { font: inherit; background: none; border: 0; color: var(--text-3); padding: 6px 0; cursor: pointer; }
 #book-link { font-size: 14px; }
