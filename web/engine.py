@@ -64,6 +64,17 @@ def _deltas(stream):
             yield piece
 
 
+def source_label(name, model, headers):
+    """只取本次响应中明确有口径的额度。未知或缺失不能按零处理。"""
+    parts = [f'{name} / {model}']
+    if name == 'groq':
+        for key, unit in [('requests', '次/日'), ('tokens', 'T/分')]:
+            value = str(headers.get('x-ratelimit-remaining-' + key, '')).strip()
+            if value.isdecimal():
+                parts.append(f'余 {value}{unit}')
+    return ' · '.join(parts)
+
+
 def stream_cloud(messages, temperature=0.2):
     """按顺序尝试每个供应商/模型，第一个能吐出内容的就用它。
 
@@ -100,7 +111,7 @@ def stream_cloud(messages, temperature=0.2):
             continue
 
         _start = pos
-        yield {'source': f'{name} / {model}'}
+        yield {'source': source_label(name, model, raw.headers)}
         yield {'delta': first}
         try:
             for piece in gen:
@@ -178,17 +189,10 @@ def stream_correction(text, scene='日常口语', *, local_first=False):
     ]
     order = (stream_local, stream_cloud) if local_first else (stream_cloud, stream_local)
     for source in order:
-        def events():
-            for event in source(messages, 0.15):
-                if event.get('source'):
-                    origin.append(event['source'])
-                yield event
-
-        origin = []
-        result = collect_json(events())
+        result, origin = with_source(source(messages, 0.15), collect_json)
         if isinstance(result, dict) and all(isinstance(result.get(k), str) and result[k].strip()
                                             for k in ('minimal', 'natural')):
-            yield {'source': origin[0] if origin else '', 'minimal': result['minimal'].strip(),
+            yield {'source': origin, 'minimal': result['minimal'].strip(),
                    'delta': result['natural'].strip()}
             return
     yield {'error': '没能生成完整的批改，原文已保留，请重试'}
@@ -244,3 +248,20 @@ def build_why_messages(draft, revised, minimal, scene):
         {'role': 'user', 'content': json.dumps(
             {'draft': draft, 'natural': revised, 'minimal': minimal, 'scene': scene}, ensure_ascii=False)},
     ]
+
+def with_source(events, reader):
+    """非流式结果也携带生成它的来源，避免并发请求共享额度。"""
+    origin = ''
+
+    def capture():
+        nonlocal origin
+        for event in events:
+            if event.get('source'):
+                origin = event['source']
+            yield event
+
+    return reader(capture()), origin
+
+
+def answer(messages, temperature=0.2, *, structured=False):
+    return with_source(stream_answer(messages, temperature), collect_json if structured else collect)

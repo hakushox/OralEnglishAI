@@ -36,6 +36,21 @@ async function readStream(url, body, onChunk, signal) {
   }
 }
 
+// 保留来源原文供悬停核对，短名只省去厂商路径和本地量化后缀。
+function sourceText(source) {
+  return (source || '').replace(/^cloudflare \/ /, 'CF / ').replace(/^groq \/ /, 'Groq / ')
+    .replace(/ \/ (?:[^/ ]+\/)+/, ' · ').replace(' / ', ' · ').replace(/-mlx$/, '');
+}
+
+function stamp(element, source) {
+  if (!source || !element) return;
+  const tag = document.createElement('small');
+  tag.className = 'origin';
+  tag.textContent = sourceText(source);
+  tag.dataset.tip = source + '（生成时的快照）';
+  element.append(tag);
+}
+
 /* ========== 词级 diff（LCS） ========== */
 function diffWords(a, b) {
   const A = a.split(/\s+/).filter(Boolean);
@@ -220,7 +235,7 @@ function resetStage() {
   $('#p-thread').innerHTML = '';
   $('#p-src').textContent = '';
   msg('');
-  $('#p-save').textContent = '存进档案';
+  $('#p-save').textContent = '等待批改';
   $('#p-save').disabled = false;
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   $('#p-save-note').disabled = false;
@@ -268,7 +283,7 @@ async function correct() {
   rev.classList.add('caret');
 
   msg('');
-  $('#p-save').textContent = '存进档案';
+  $('#p-save').textContent = '等待批改';
   $('#p-save').disabled = true;
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   $('#p-save-note').disabled = false;
@@ -277,7 +292,7 @@ async function correct() {
     if (attempt !== state) return;
     if (m.delta) state.revised = m.delta;
     if (m.minimal) state.minimal = m.minimal;
-    if (m.source) $('#p-src').textContent = m.source;
+    if (m.source) $('#p-src').textContent = sourceText(m.source);
     error = m.warn || m.error || error;
   });
   if (attempt !== state) return;
@@ -292,7 +307,8 @@ async function correct() {
   if (state.draft === state.minimal) $('#min-title').textContent = '最小修改 · 与原句相同';
   if (state.minimal === state.revised) $('#natural-title').textContent += '（与最小修改相同）';
   rev.innerHTML = wrapWords(state.revised.split(/\s+/));
-  $('#p-why').disabled = $('#p-save').disabled = false;
+  $('#p-why').disabled = false;
+  saveCorrection(attempt);
   if ($('#v-practice').classList.contains('on')) speak(rev, state.revised, $('#p-play-rev'));
 }
 
@@ -304,20 +320,26 @@ $('#p-input').addEventListener('keydown', (e) => {
 $('#p-play-draft').addEventListener('click', (e) => speak($('#p-draft'), state.draft, e.currentTarget));
 $('#p-play-rev').addEventListener('click', (e) => speak($('#p-revised'), state.revised, e.currentTarget));
 
-$('#p-save').addEventListener('click', async (e) => {
-  e.target.disabled = true;
-  const r = await post('/api/practice/save', state);
-  e.target.disabled = !!r.ok;
+async function saveCorrection(record) {
+  if (!record.revised || !record.minimal) return;
+  const button = $('#p-save');
+  button.disabled = true;
+  button.textContent = '正在保存…';
+  const r = await post('/api/practice/save', record);
   if (r.ok) {
-    e.target.textContent = `✓ 已存档 · 共 ${r.total} 条`;
-    e.target.disabled = true;
     refreshTotal();
     refreshPracticeCount();
     if ($('#p-section').classList.contains('open')) loadPracticeBook();
-  } else {
-    msg(r.msg || '存档失败');
   }
-});
+  if (record !== state) {
+    if (!r.ok) toast('上一条练习未能保存', '重试', () => post('/api/practice/save', record));
+    return;
+  }
+  button.textContent = r.ok ? '✓ 已自动保存' : '重试保存';
+  button.disabled = !!r.ok;
+  if (!r.ok) toast(r.msg || '未能保存练习，请重试');
+}
+$('#p-save').onclick = () => saveCorrection(state);
 
 /* ========== 解析线索：每轮一条，旧的折叠成一行 ==========
    之前是一张卡片被反复清空重写，追问会把上一轮的分析擦掉。
@@ -346,15 +368,17 @@ async function askWhy(url, body, title) {
   const attempt = state;
   const round = addRound(title);
   const md = $('.md', round);
-  let raw = '';
+  let raw = '', origin = '';
   md.classList.add('caret');
   // 流式阶段先按纯文本追加 —— markdown 语法跨行，边收边渲染会一直闪烂格式
   await stream(url, body, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.warn || m.error) msg(m.warn || m.error);
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  stamp(md.parentElement, origin);
 
   if (attempt !== state) return;
   $('#p-save-note').disabled = false;
@@ -380,6 +404,7 @@ $('#p-save-note').addEventListener('click', async (e) => {
          <div class="md"></div>
        </div>`;
     $('#p-saved .md').innerHTML = mdToHtml(r.note || '');
+    stamp($('#p-saved .md'), r.source);
     $('#p-deck').innerHTML = '';               // 记录变了，下次展开重新取
     $('#p-pager').hidden = true;
     $('#p-foot').hidden = true;
@@ -707,20 +732,22 @@ function collapseWordRounds() {
 async function streamRound(title, url, body) {
   const round = addRound(title, '#w-thread');
   const md = $('.md', round);
-  let raw = '';
+  let raw = '', origin = '';
   md.classList.add('caret');
   let error;
   await stream(url, body, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.warn || m.error) error = m.warn || m.error;
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  stamp(md.parentElement, origin);
   if (error || !raw.trim()) {
     md.append(document.createTextNode(error || '未收到回答，请重试'));
     return '';
   }
-  wordState.messages.push({role:'user',content:body.question || body.word}, {role:'assistant',content:raw});
+  wordState.messages.push({role:'user',content:body.question || body.word}, {role:'assistant',content:raw,source:origin});
   return raw;
 }
 
@@ -807,6 +834,7 @@ $('#w-save-note').addEventListener('click', async (e) => {
        <div class="md"></div>
      </div>`;
   $('#w-saved .md').innerHTML = mdToHtml(r.note || '');
+  stamp($('#w-saved .md'), r.source);
   afterWordSaved();
   // 这一轮到此为止，把"查下一个词"点亮，明确告诉用户下一步在哪
   $('#w-next').classList.add('pulse');
@@ -999,6 +1027,7 @@ function showQuestion(q) {
   $('#q-type').textContent = QTYPE[q.type] || q.type || '';
   $('#q-explain').textContent = q.explanation || '';
   $('#q-question').textContent = q.question || '';
+  stamp($('#q-question'), q.source);
   $('#q-answer').value = '';
   $('#q-feedback').innerHTML = '';
   $('#q-tries').textContent = q.tries ? `这题已错 ${q.tries} / ${q.max_tries} 次` : '';
@@ -1014,6 +1043,7 @@ function showFeedback(r) {
     `<div class="q-fb ${r.result}"><b>${label}</b><span>${esc(r.feedback || '')}` +
     (r.answer ? `<span class="ans">参考答案：${esc(r.answer)}</span>` : '') +
     `</span></div>`;
+  stamp($('#q-feedback'), r.source);
 }
 
 async function startQuiz(word, btn) {
@@ -1085,6 +1115,7 @@ async function finishQuiz() {
         <button class="pill" data-q="back" data-tip="回到当前词条">回到单词卡</button>
       </div>
     </div>`;
+  stamp($('#q-result'), r.source);
   $('[data-q=again]', $('#q-result')).addEventListener('click', () => startQuiz(r.word, null));
   $('[data-q=back]', $('#q-result')).addEventListener('click', quitQuiz);
   refreshWordCount();
@@ -1267,14 +1298,16 @@ async function analyzeSentence(sentence) {
 
   const round = addRound('结构解析', '#s-thread');
   const md = $('.md', round);
-  let raw = '';
+  let raw = '', origin = '';
   md.classList.add('caret');
   await stream('/api/parse/analyze', { sentence }, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.warn || m.error) parseMsg(m.warn || m.error);
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  stamp(md.parentElement, origin);
   $('#s-save').disabled = $('#s-more-send').disabled = !raw.trim();
   if (!raw.trim()) $('#s-input').value = sentence;
 }
@@ -1288,15 +1321,17 @@ $('#s-play').addEventListener('click', (e) =>
 bindSend('#s-more', '#s-more-send', async (question) => {
   const round = addRound(question, '#s-thread');
   const md = $('.md', round);
-  let raw = '';
+  let raw = '', origin = '';
   md.classList.add('caret');
   await stream('/api/parse/followup', { question }, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.warn || m.error) parseMsg(m.warn || m.error);
   });
   md.classList.remove('caret');
   if (raw.trim()) {
     md.innerHTML = mdToHtml(raw);
+    stamp(md.parentElement, origin);
     $('#s-save').textContent = '总结成复习笔记';
     $('#s-save').disabled = false;
   }
@@ -1315,6 +1350,7 @@ $('#s-save').addEventListener('click', async (e) => {
        <div class="label acc">存下的复习笔记</div><div class="md"></div>
      </div>`;
   $('#s-saved .md').innerHTML = mdToHtml(r.note || '');
+  stamp($('#s-saved .md'), r.source);
   $('#s-next').classList.add('pulse');
   refreshTotal();
   refreshParseCount();
@@ -1336,13 +1372,15 @@ $('#s-review').addEventListener('click', async (e) => {
   btn.disabled = true;
   $('#s-report').innerHTML = '<div class="card md caret"></div>';
   const md = $('#s-report .md');
-  let raw = '';
+  let raw = '', origin = '';
   await stream('/api/parse/review', {}, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.error) md.textContent = m.error;
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  stamp(md.parentElement, origin);
   btn.disabled = false;
 });
 
@@ -1600,13 +1638,15 @@ $('#a-analyze').addEventListener('click', async (e) => {
   box.innerHTML = '<div class="card md caret"></div>';
   const md = $('.md', box);
   e.target.disabled = true;
-  let raw = '';
+  let raw = '', origin = '';
   await stream('/api/archive/analyze', {}, (m) => {
+    if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
     if (m.error) md.textContent = m.error;
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  stamp(md.parentElement, origin);
   e.target.disabled = false;
 });
 
@@ -1667,6 +1707,7 @@ document.addEventListener('mouseup', e => {
     if (pop !== card) return;
     definition = r.ok ? r.def : '';
     $('.def', card).textContent = definition || r.msg;
+    stamp($('.def', card), r.source);
     lookup.disabled = add.disabled = false;
     place();
     return definition;

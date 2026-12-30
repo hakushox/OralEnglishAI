@@ -171,17 +171,18 @@ def save_note(payload: dict = Body(...)):
     if not revised or not answers:
         return {'ok': False, 'msg': '没有可保存的分析'}
 
+    source = ''
     if len(answers) > 1:
-        note = engine.collect(engine.stream_answer(
+        note, source = engine.answer(
             _why_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
-            temperature=0.2))
+            temperature=0.2)
         if not note:
             return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
         note = answers[-1]
 
     matched = store.add_note(revised, note, draft, **_practice_info(payload))
-    return {'ok': True, 'matched': matched, 'summarized': len(answers) > 1, 'note': note}
+    return {'ok': True, 'matched': matched, 'summarized': len(answers) > 1, 'note': note, 'source': source}
 
 
 @app.get('/api/env')
@@ -373,6 +374,7 @@ def _quiz_view():
         'type': q.get('type', ''),
         'explanation': q.get('explanation', ''),
         'question': q.get('question', ''),
+        'source': _quiz.get('source', ''),
         'tries': _quiz['wrong'],
         'max_tries': MAX_WRONG,
     }
@@ -386,15 +388,15 @@ def quiz_start(payload: dict = Body(...)):
     if entry is None:
         return {'ok': False, 'msg': '生词本里没有这个词，先存进来再测'}
 
-    data = engine.collect_json(engine.stream_answer([
+    data, source = engine.answer([
         {'role': 'system', 'content': review.QUESTION_GEN_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"单词：{entry['word']}\n用法：{entry.get('usage', '')}"},
-    ], temperature=0.6))
+    ], temperature=0.6, structured=True)
     questions = (data or {}).get('questions') or []
     if not questions:
         return {'ok': False, 'msg': '出题失败了，再试一次'}
 
-    _quiz.update(word=entry['word'], usage=entry.get('usage', ''),
+    _quiz.update(source=source, word=entry['word'], usage=entry.get('usage', ''),
                  questions=questions, i=0, wrong=0, transcript=[])
     return {'ok': True, 'q': _quiz_view()}
 
@@ -408,19 +410,19 @@ def quiz_answer(payload: dict = Body(...)):
         return {'ok': False, 'msg': '先写点什么再提交'}
 
     q = _quiz['questions'][_quiz['i']]
-    data = engine.collect_json(engine.stream_answer([
+    data, source = engine.answer([
         {'role': 'system', 'content': review.GRADE_ANSWER_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"题目：{q.get('question')}\n"
                                     f"参考答案要点：{q.get('answer_hint')}\n"
                                     f"用户回答：{answer}"},
-    ], temperature=0.1))
+    ], temperature=0.1, structured=True)
     # 批改抽风时不判死 —— 让用户重答，而不是卡住整个流程（跟终端版一致）
     grade = data if data and 'result' in data else {
         'result': 'retry', 'feedback': '批改暂时失败，再提交一次'}
 
     result = grade.get('result')
     if result == 'retry':
-        return {'ok': True, 'result': 'retry', 'feedback': grade.get('feedback', '')}
+        return {'ok': True, 'result': 'retry', 'source': source, 'feedback': grade.get('feedback', '')}
 
     _quiz['transcript'].append({
         'question': q.get('question'), 'user_answer': answer,
@@ -431,13 +433,13 @@ def quiz_answer(payload: dict = Body(...)):
     if result == 'wrong':
         _quiz['wrong'] += 1
         if _quiz['wrong'] < MAX_WRONG:
-            return {'ok': True, 'result': 'wrong', 'feedback': grade.get('feedback', ''),
+            return {'ok': True, 'result': 'wrong', 'source': source, 'feedback': grade.get('feedback', ''),
                     'retry': True, 'tries': _quiz['wrong'], 'max_tries': MAX_WRONG}
         # 错满了，把答案要点给出来（这时候才给，不提前泄露）
-        return _quiz_advance({'result': 'wrong', 'feedback': grade.get('feedback', ''),
+        return _quiz_advance({'result': 'wrong', 'source': source, 'feedback': grade.get('feedback', ''),
                               'answer': q.get('answer_hint', '')})
 
-    return _quiz_advance({'result': result, 'feedback': grade.get('feedback', ''),
+    return _quiz_advance({'result': result, 'source': source, 'feedback': grade.get('feedback', ''),
                           'answer': grade.get('correct_answer', '')})
 
 
@@ -474,10 +476,10 @@ def quiz_finish():
         f"题目：{t['question']} | 用户回答：{t['user_answer']} | "
         f"判定：{t['result']} | 反馈：{t['feedback']}"
         for t in _quiz['transcript'])
-    data = engine.collect_json(engine.stream_answer([
+    data, source = engine.answer([
         {'role': 'system', 'content': review.PRACTICE_CONCLUSION_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"以下是用户练习单词\"{_quiz['word']}\"的完整测验记录：\n\n{joined}"},
-    ], temperature=0.2))
+    ], temperature=0.2, structured=True)
     try:
         prof = round(float(data['proficiency']), 1)
         issue = str(data['issue'])
@@ -487,7 +489,7 @@ def quiz_finish():
     saved = store.set_proficiency(_quiz['word'], prof, issue)
     word = _quiz['word']
     _quiz.update(questions=[], i=0, wrong=0, transcript=[])
-    return {'ok': True, 'word': word, 'proficiency': prof, 'issue': issue, 'saved': saved}
+    return {'ok': True, 'word': word, 'proficiency': prof, 'issue': issue, 'saved': saved, 'source': source}
 
 
 @app.post('/api/word/save')
@@ -519,10 +521,11 @@ def word_save_note(payload: dict = Body(...)):
     if not word or not answers:
         return {'ok': False, 'msg': '没有可保存的内容'}
 
+    source = ''
     if len(answers) > 1:
-        note = engine.collect(engine.stream_answer(
+        note, source = engine.answer(
             _word_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
-            temperature=0.2))
+            temperature=0.2)
         if not note:
             return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
@@ -533,7 +536,7 @@ def word_save_note(payload: dict = Body(...)):
     stars = store.extract_stars(note) or store.extract_stars(answers[0])
     action = store.save_word(word, note, stars)
     return {'ok': True, 'action': action, 'summarized': len(answers) > 1,
-            'note': note, 'stars': stars}
+            'note': note, 'source': source, 'stars': stars}
 
 
 # ==================== 长难句 ====================
@@ -554,13 +557,13 @@ def parse_save(payload: dict = Body(...)):
     _parse_thread = _threads(payload).get('parse', [])
     if not _parse_thread:
         return {'ok': False, 'msg': '还没有可保存的分析'}
-    note = engine.collect(engine.stream_answer(
+    note, source = engine.answer(
         _parse_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
-        temperature=0.2))
+        temperature=0.2)
     if not note:
         return {'ok': False, 'msg': '总结生成失败'}
     store.save_parse_note(note)
-    return {'ok': True, 'note': note}
+    return {'ok': True, 'note': note, 'source': source}
 
 
 @app.post('/api/parse/review')
@@ -603,12 +606,12 @@ def chat_save(payload: dict = Body(...)):
     discussion = _discussion(payload)
     if not discussion:
         return {'ok': False, 'msg': '还没有可保存的对话'}
-    note = engine.collect(engine.stream_answer(
-        discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], temperature=0.2))
+    note, source = engine.answer(
+        discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], temperature=0.2)
     if not note:
         return {'ok': False, 'msg': '总结失败，请稍后重试'}
     store.save_chat_note(note)
-    return {'ok': True, 'note': note}
+    return {'ok': True, 'note': note, 'source': source}
 
 
 @app.post('/api/lookup')
@@ -617,10 +620,10 @@ def lookup(payload: dict = Body(...)):
     if not word:
         return {'ok': False, 'msg': '请先选择英文'}
     context = str(payload.get('context') or '')[:800]
-    explanation = engine.collect(engine.stream_answer([
+    explanation, source = engine.answer([
         {'role': 'system', 'content': prompts.LOOKUP_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'所选：{word}\n上下文：{context}'}
-    ], temperature=0.2))
+    ], temperature=0.2)
     if not explanation:
         return {'ok': False, 'msg': '暂时查不到释义，可重试或打开剑桥词典'}
-    return {'ok': True, 'word': word, 'def': explanation}
+    return {'ok': True, 'word': word, 'def': explanation, 'source': source}

@@ -83,6 +83,7 @@ function showMessages() {
         sendQuestion();
       });
     }
+    if (!user) stamp(controls, message.source);
     row.append(controls);
     bubbles.append(row);
   }
@@ -147,13 +148,14 @@ async function sendQuestion() {
   pending.textContent = '正在思考…';
   bubbles.append(pending);
   bubbles.scrollTop = bubbles.scrollHeight;
-  let content = '', error = '';
+  let content = '', error = '', source = '';
   try {
     if (await persistDialog(dialog)) {
       if (localStorage.getItem(oldKey) === text) localStorage.removeItem(oldKey);
       keepDraft();
     }
     await stream('/api/chat/send', {messages:dialog.messages, preference:localStorage.getItem('sn-pref') ?? defaultStyle}, ev => {
+      if (ev.source) source = ev.source;
       if (ev.error || ev.warn) error = ev.error || ev.warn;
       if (!ev.delta) return;
       const atEnd = bubbles.scrollHeight - bubbles.scrollTop - bubbles.clientHeight < 65;
@@ -167,7 +169,7 @@ async function sendQuestion() {
     if (!content.trim()) error ||= '没有收到回答，请重试';
     if (error) chatStatus.textContent = error;
     if (content.trim()) {
-      dialog.messages.push({role:'assistant', content, partial:!!error});
+      dialog.messages.push({role:'assistant', content, source, partial:!!error});
       await persistDialog(dialog);
     } else if (!question.value) {
       question.value = text;
@@ -205,6 +207,7 @@ $('#c-save').onclick = async () => {
   $('#c-save').disabled = note.ok;
   if (!note.ok) return;
   $('#c-saved').innerHTML = `<div class="card md">${mdToHtml(note.note)}</div>`;
+  stamp($('#c-saved .md'), note.source);
   refreshChatCount();
   refreshTotal();
   if ($('#c-section').classList.contains('open')) loadChatBook();

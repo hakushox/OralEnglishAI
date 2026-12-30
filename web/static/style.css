@@ -969,3 +969,9 @@ button[aria-busy=true] { color: var(--accent); }
   .entry-tabs button {font-size:15px;}
   .section {padding-inline:10px;}
 }
+
+/* 来源只记录这次回答时的配额快照 */
+.origin { display:block; margin:8px 0 0 auto; text-align:right; font:11px/1.5 var(--font-mono);
+  color:var(--text-4); overflow-wrap:anywhere; }
+#c-bubbles .origin { flex:1 1 auto; align-self:center; margin-top:0; }
+#p-src {margin:0 0 12px;}
