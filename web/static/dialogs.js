@@ -43,7 +43,10 @@ function showHistory() {
 }
 $('#history-filter').oninput = showHistory;
 $('#history-toggle').onclick = () => $('#workspace').classList.toggle('fold');
-if (innerWidth < 720) $('#workspace').classList.add('fold');
+const narrowChat = matchMedia('(max-width: 720px)');
+function fitHistory() { $('#workspace').classList.toggle('fold', narrowChat.matches); }
+narrowChat.addEventListener('change', fitHistory);
+fitHistory();
 
 function showMessages() {
   const list = currentDialog.messages;
@@ -131,7 +134,8 @@ async function sendQuestion() {
   const controller = generating = new AbortController();
   const dialog = currentDialog;
   const oldKey = draftKey();
-  dialog.messages.push({role:'user', content:text});
+  const last = dialog.messages.at(-1);
+  if (last?.role !== 'user' || last.content !== text) dialog.messages.push({role:'user', content:text});
   question.value = '';
   fitQuestion();
   $('#c-saved').replaceChildren();
@@ -202,6 +206,7 @@ $('#c-save').onclick = async () => {
   if (!note.ok) return;
   $('#c-saved').innerHTML = `<div class="card md">${mdToHtml(note.note)}</div>`;
   refreshChatCount();
+  refreshTotal();
   if ($('#c-section').classList.contains('open')) loadChatBook();
 };
 
@@ -237,8 +242,11 @@ $('#w-discuss').onclick = async () => {
   if ($('#w-more-send').disabled) return toast('请等这一轮回答完成');
   const dialog = blankDialog([...wordState.messages]);
   if (openDialog(dialog, $('#w-more').value)) {
+    savingNote = true;
     $('.nav [data-view=chat]').click();
     await persistDialog(dialog);
+    savingNote = false;
+    keepDraft();
     question.focus();
   }
 };

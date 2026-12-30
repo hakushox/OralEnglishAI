@@ -92,7 +92,7 @@ def stream_cloud(messages, temperature=0.2):
             gen = _deltas(raw.parse())
             first = next(gen, None)          # 还没吐给前端，这里失败可以安全换下一家
         except Exception as e:
-            print(f'[engine] {name}/{model} 失败: {str(e)[:120]}')
+            print(f'[engine] {name}/{model} 失败: {type(e).__name__}')
             continue
 
         if first is None:
@@ -107,7 +107,7 @@ def stream_cloud(messages, temperature=0.2):
                 yield {'delta': piece}
         except Exception as e:
             # 已经吐出去内容了，不能重来，只能告诉用户这次被截断了
-            yield {'warn': f'（{name} 中途断流，内容可能不完整：{str(e)[:60]}）'}
+            yield {'warn': f'（{name} 中途断流，内容可能不完整，请重试）'}
         return
 
 
@@ -170,21 +170,28 @@ def stream_answer(messages, temperature=0.2):
 
 # ---------- 具体业务 ----------
 
-def stream_correction(text):
-    """单句纠正。
-
-    这里是**本地优先**，跟其它场景反过来 —— 终端版 edgetts.py:correct_text()
-    就是只走本地的：单句改写任务小、本地够快也免费，不值得占云端额度。
-    但本地没装 ollama 时要能顶上，所以后面挂了云端兜底。
-    """
+def stream_correction(text, scene='日常口语', *, local_first=False):
+    """先验证两版输出，防止把残缺 JSON 当成英文朗读或存档。"""
     messages = [
-        {'role': 'system', 'content': CORRECT_SINGLE_SYSTEM_PROMPT},
+        {'role': 'system', 'content': CORRECT_SINGLE_SYSTEM_PROMPT + '\n本次场景：' + scene},
         {'role': 'user', 'content': text},
     ]
-    return _with_fallback(
-        lambda: stream_local(messages, 0.2),
-        lambda: stream_cloud(messages, 0.2),
-    )
+    order = (stream_local, stream_cloud) if local_first else (stream_cloud, stream_local)
+    for source in order:
+        def events():
+            for event in source(messages, 0.15):
+                if event.get('source'):
+                    origin.append(event['source'])
+                yield event
+
+        origin = []
+        result = collect_json(events())
+        if isinstance(result, dict) and all(isinstance(result.get(k), str) and result[k].strip()
+                                            for k in ('minimal', 'natural')):
+            yield {'source': origin[0] if origin else '', 'minimal': result['minimal'].strip(),
+                   'delta': result['natural'].strip()}
+            return
+    yield {'error': '没能生成完整的批改，原文已保留，请重试'}
 
 
 def collect(events):
@@ -225,15 +232,15 @@ def collect_json(events):
             return json.loads(m.group(0))
         except json.JSONDecodeError:
             pass
-    print(f'[engine] JSON 解析失败，原始内容前 200 字：{cleaned[:200]}')
+    print('[engine] 模型未返回有效的结构化结果')
     return None
 
 
-def build_why_messages(draft, revised):
+def build_why_messages(draft, revised, minimal, scene):
     """开一条「为什么这么改」的独立对话线索，对应终端版的 ask_why_fixed_thread()"""
     import json
     return [
         {'role': 'system', 'content': CORRECTION_SYSTEM_PROMPT},
         {'role': 'user', 'content': json.dumps(
-            {'draft': draft, 'revised': revised}, ensure_ascii=False)},
+            {'draft': draft, 'natural': revised, 'minimal': minimal, 'scene': scene}, ensure_ascii=False)},
     ]

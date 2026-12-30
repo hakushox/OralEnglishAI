@@ -10,24 +10,26 @@
 - 朗读已升级到 edge-tts 7.4.3（旧版实测 403），web/static/speech.js 处理设备语音兜底、取消、变速和按播放进度高亮。
 
 浏览器版四个模块都已接真实逻辑，进入迭代阶段。终端版（`edgetts.py` 等）仍在，
-**迁移期间一个字都不改**；等浏览器版补齐下面三个洞、并且打包跑通之后再谈废弃。
+**迁移期间一个字都不改**；独立口语训练（原音回放、发音和韵律分析）按用户要求留待后续。
 
 **已经是真的**
 
 | 模块 | 内容 |
 | --- | --- |
-| 练习 | 纠正（本地优先）、为什么这么改 + 多轮追问（云端优先）、总结存档、真 TTS（含词级时间戳跟读）、就地看最近记录 |
+| 表达批改 | 三种场景，云端优先（可切本地优先），原句和最小修改对比，另列自然表达、为什么这么改 + 多轮追问（云端优先）、总结存档、真 TTS（含词级时间戳跟读）、就地看最近记录 |
 | 单词 | 查词解析、追问、总结存生词本、星级、生词本 coverflow + 提拉展开 + 删除撤销 |
-| 长难句 | 结构分析、追问、`SUMMARY_PARSE` 存复习笔记、跨笔记找共性困难 |
+| 长难句 | 结构分析、追问、保留原句与主干的复习笔记、跨笔记找共性困难 |
 | 英语答疑 | 多行混合提问、偏好、历史搜索、停止、编辑与重新回答（分支）、笔记。完整问答存于 SAVE_DIR/dialogs.sqlite3，摘要仍在原档案 |
 | 档案 | 四类记录合并展示、展开全文、左滑删除带撤销、分析语法习惯 |
+
+新造句记录附加 record_id、minimal、scene、time，旧记录仍可直接读取。浏览器版写 JSON 先保存上一版 .bak，再原子替换；解析失败时拒绝覆盖。浏览器批改使用独立提示词，不再与终端版同步。
 
 **语音转写已接真**（`web/stt.py`）：浏览器 `MediaRecorder` 录音 → multipart 上传
 → faster-whisper `large-v3-turbo`。几个要点：
 
 - 模型**懒加载 + 常驻内存**，服务启动时后台线程预热。不能放模块顶层
   （CPU 上加载十几秒，会把启动拖死），也不能每次请求重载。
-- **语言按输入框传**（`data-lang`）：造句/句子/查词框传 `en`，各处追问框和随便问传 `zh`。
+- **语言按输入框传**（`data-lang`）：造句/句子/查词框传 `en`，各处追问框和英语答疑传 `zh`。
   实测 whisper 其实会无视错误的语言强制（英文音频传 `zh` 照样输出英文），
   所以终端版写死 `language='zh'` 不算坏；但短句和单个词时按框分更稳。
 - 录音格式让浏览器自己挑（Chrome 走 webm+opus，Safari 只有 mp4），
@@ -166,7 +168,7 @@ venv/bin/python run_web.py    # 浏览器版，自动开 127.0.0.1:8765
 提示走事件委托（`app.js` 里的 `mouseover` 监听），所以卡片、折叠线索这些
 动态插入的按钮也会自动生效，不用额外绑定。
 
-没有测试、没有 lint。改完靠手动跑一遍验证。
+浏览器版回归测试用 `venv/bin/python -m unittest web.test_learning`。没有 lint，交互仍需用浏览器验证。
 打包命令见仓库里的 `notes` 文件（`SpeakNatural.spec` 是生成物，已 gitignore，别依赖它）。
 
 ## 协作方式
@@ -239,7 +241,9 @@ Linux 是 `~/.config`）。里面是 `Oral_English_Exercise.json`（造句记录
 | 文件 | 职责 |
 | --- | --- |
 | `run_web.py` | 入口，起 uvicorn + 自动开浏览器 |
-| `web/server.py` | FastAPI 路由。接口按 `MOCK` 标注分组，接真逻辑时替换函数体、保持接口形状不变 |
+| `web/server.py` | FastAPI 路由、按页面隔离的追问上下文 |
+| `web/dialogs.py`、`web/static/dialogs.js` | 完整答疑记录和会话交互 |
+| `web/static/speech.js` | 朗读与高亮、设备语音兜底 |
 | `web/static/app.js` | 视图切换、流式消费、词级 LCS diff、录音波形、选词浮层 |
 | `web/static/style.css` | 设计 token 全在顶部 `:root`，改配色只动那一块 |
 | `web/static/index.html` | 单页，五个 `<section class="view">` |
@@ -316,9 +320,7 @@ Linux 是 `~/.config`）。里面是 `Oral_English_Exercise.json`（造句记录
 约束只拼进**发给模型的那一份** messages，存进 thread 的仍是用户原话 ——
 否则约束会污染后续上下文，"总结存档"也会把这段指令当成用户说的话。
 
-注意 `CORRECTION_SYSTEM_PROMPT` 和 `CORRECT_SINGLE_SYSTEM_PROMPT` 写在 `edgetts.py`
-（235、269 行），而 `edgetts.py` 不能 import —— 只能复制一份到 `web/prompts.py` 并注明来源行号。
-这两处以后要手动同步，是不动老文件必须付的账。
+浏览器版的批改要求双版本结构化结果，使用 `web/prompts.py` 独立提示词。切勿 import edgetts。
 
 **前后端接口**：流式接口返回 NDJSON，每行一个 JSON（`{"delta": "..."}`），
 前端用 `fetch` + `ReadableStream` 逐行消费（见 `app.js:stream()`）。不是 SSE。

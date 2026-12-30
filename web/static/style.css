@@ -20,7 +20,7 @@
   --accent-bg-2: #1d4638;
   --accent-on: #04342c;
 
-  --del: #6b5350;
+  --del: #dd968b;
 
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
           "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
@@ -158,29 +158,29 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 .hint { color: var(--text-5); font-size: 12px; }
 
 /* markdown 渲染出来的内容 */
-.card p { margin: 0 0 8px; }
-.card p:last-child { margin-bottom: 0; }
-.card ul { margin: 0 0 8px; padding-left: 18px; }
-.card li { margin-bottom: 4px; }
-.card b { color: var(--text); font-weight: 500; }
-.card code {
+:is(.card, .md) p { margin: 0 0 8px; }
+:is(.card, .md) p:last-child { margin-bottom: 0; }
+:is(.card, .md) ul { margin: 0 0 8px; padding-left: 18px; }
+:is(.card, .md) li { margin-bottom: 4px; }
+:is(.card, .md) b { color: var(--text); font-weight: 500; }
+:is(.card, .md) code {
   font-family: var(--font-mono); font-size: 0.9em;
   background: var(--surface-2); border-radius: 3px; padding: 1px 5px;
 }
-.card i { color: var(--accent-text); font-style: normal; }
-.card blockquote {
+:is(.card, .md) i { color: var(--accent-text); font-style: normal; }
+:is(.card, .md) blockquote {
   margin: 0 0 8px; padding: 6px 0 6px 12px;
   border-left: 2px solid var(--accent-dim); color: var(--text);
 }
-.card table {
+:is(.card, .md) table {
   width: 100%; border-collapse: collapse; margin: 0 0 10px; font-size: 13px;
 }
-.card th, .card td {
+:is(.card, .md) th, :is(.card, .md) td {
   text-align: left; vertical-align: top;
   padding: 7px 10px 7px 0; border-bottom: 0.5px solid var(--border);
 }
-.card th { color: var(--text-4); font-weight: 400; font-size: 12px; }
-.card tr:last-child td { border-bottom: none; }
+:is(.card, .md) th { color: var(--text-4); font-weight: 400; font-size: 12px; }
+:is(.card, .md) tr:last-child td { border-bottom: none; }
 
 .md-h { color: var(--text); font-size: 14px; margin: 12px 0 7px; }
 .md-h:first-child { margin-top: 0; }
@@ -642,39 +642,12 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 .prof.hi { color: var(--accent); }
 
 /* 长难句 / 随便问：追问和保存等第一轮流完才出现，跟练习页同一套 */
-.s-ready, .c-ready { display: none; }
-.stage[data-stage="2"] .s-ready,
-.stage[data-stage="2"] .c-ready { display: block; animation: slideup 0.45s var(--ease) both; }
+.s-ready { display: none; }
+.stage[data-stage="2"] .s-ready { display: block; animation: slideup 0.45s var(--ease) both; }
 .stage[data-stage="1"] .st2up { display: none; }
 .stage[data-stage="2"] .st1 { display: none; }
 
-/* ============ 对话 ============ */
-.bubbles { min-height: 60px; margin-bottom: 16px; }
-.b-user {
-  display: flex; justify-content: flex-end; margin-bottom: 14px;
-  animation: fade 0.25s var(--ease);
-}
-.b-user span {
-  background: var(--surface-2); border-radius: 12px 12px 2px 12px;
-  padding: 10px 14px; max-width: 72%; font-size: 14px;
-}
-.b-ai { display: flex; gap: 10px; margin-bottom: 18px; animation: fade 0.25s var(--ease); }
-.b-ai .tag {
-  width: 28px; height: 28px; border-radius: 50%; flex: none; font-size: 11px;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--surface-2); color: var(--text-4);
-}
-.b-ai.deep .tag { background: var(--accent-bg-2); color: var(--accent-text); }
-.b-ai .body {
-  background: var(--surface); border-radius: 12px 12px 12px 2px;
-  padding: 11px 15px; font-size: 14px; line-height: 1.75; color: var(--text-2);
-}
-.seg { display: inline-flex; background: var(--surface); border-radius: 999px; padding: 3px; }
-.seg button {
-  background: none; border: none; font: inherit; font-size: 12px;
-  color: var(--text-4); padding: 4px 13px; border-radius: 999px; cursor: pointer;
-}
-.seg button.on { background: var(--accent); color: var(--accent-on); }
+
 
 .caret::after {
   content: ''; display: inline-block; width: 7px; height: 15px;
@@ -901,3 +874,17 @@ button[aria-busy=true] { color: var(--accent); }
   .ask-start { margin-top: 10px; }
   .ask-answer { padding: 12px; }
 }
+
+.pop [hidden] { display: none; }
+.sent .label, .md th, .hero-label, .compose .hint, .compose textarea::placeholder,
+#history-filter::placeholder, #v-chat .ask-start .label { color: var(--text-3); }
+.sent .label.acc { color: var(--accent); }
+#p-min { font-size: 19px; }
+#p-draft, #p-min, #p-revised { overflow-wrap: anywhere; }
+#p-min .grp { display: inline; box-decoration-break: clone; }
+#c-bubbles .ask-answer .md-sec { color: var(--accent-text); font-size: 15px; }
+#c-bubbles .ask-answer .md-h { font-size: 16px; font-weight: 550; }
+#c-bubbles .md table { min-width: 310px; }
+#c-bubbles .md td, #c-bubbles .md th { min-width: 90px; }
+#c-bubbles .md blockquote { background: var(--sunken); padding: 11px 15px; border-radius: 0 9px 9px 0; }
+.example-play { vertical-align: middle; }

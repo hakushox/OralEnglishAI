@@ -37,16 +37,16 @@ async function readStream(url, body, onChunk, signal) {
 }
 
 /* ========== 词级 diff（LCS） ========== */
-const norm = (s) => s.toLowerCase().replace(/[^a-z0-9']/g, '');
-
 function diffWords(a, b) {
   const A = a.split(/\s+/).filter(Boolean);
   const B = b.split(/\s+/).filter(Boolean);
   const m = A.length, n = B.length;
+  // 长文避免创建过大的二维矩阵。
+  if (m * n > 2000000) return null;
   const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
   for (let i = m - 1; i >= 0; i--) {
     for (let j = n - 1; j >= 0; j--) {
-      dp[i][j] = norm(A[i]) === norm(B[j])
+      dp[i][j] = A[i] === B[j]
         ? dp[i + 1][j + 1] + 1
         : Math.max(dp[i + 1][j], dp[i][j + 1]);
     }
@@ -54,7 +54,7 @@ function diffWords(a, b) {
   const out = [];
   let i = 0, j = 0;
   while (i < m && j < n) {
-    if (norm(A[i]) === norm(B[j])) { out.push({ t: 'eq', a: A[i], b: B[j] }); i++; j++; }
+    if (A[i] === B[j]) { out.push({ t: 'eq', a: A[i], b: B[j] }); i++; j++; }
     else if (dp[i + 1][j] >= dp[i][j + 1]) { out.push({ t: 'del', a: A[i] }); i++; }
     else { out.push({ t: 'ins', b: B[j] }); j++; }
   }
@@ -105,7 +105,7 @@ function mdToHtml(src) {
       continue;
     }
     flushList();
-    if (!line) continue;
+    if (!line || /^(-{3,}|_{3,})$/.test(line)) continue;
 
     const h = line.match(/^#{1,4}\s+(.*)$/);
     const q = line.match(/^&gt;\s*(.*)$/);           // esc() 已经把 > 转成了 &gt;
@@ -135,7 +135,14 @@ const wrapWords = (words) =>
 function renderDiff(draft, revised) {
   // 把连续的同类改动并成一段，避免每个词单独套一个色块，视觉上太碎
   const groups = [];
-  for (const p of diffWords(draft, revised)) {
+  const changes = diffWords(draft, revised);
+  if (!changes) {
+    $('#p-draft').textContent = draft;
+    $('#p-min').textContent = revised;
+    $('#min-title').textContent = '最小修改 · 长文不逐词标记';
+    return;
+  }
+  for (const p of changes) {
     const word = p.t === 'del' ? p.a : p.b;
     const last = groups[groups.length - 1];
     if (last && last.t === p.t) last.words.push(word);
@@ -155,7 +162,7 @@ function renderDiff(draft, revised) {
     }
   }
   $('#p-draft').innerHTML = dh;
-  $('#p-revised').innerHTML = rh;
+  $('#p-min').innerHTML = rh;
 }
 
 /* ========== 语音播放 + 跟读高亮 ========== */
@@ -175,7 +182,7 @@ $$('.nav button').forEach((b) => {
     $('#v-' + b.dataset.view).classList.add('on');
     closePop();
     stopSpeech();
-    if (b.dataset.view === 'archive') loadArchive('all');
+    if (b.dataset.view === 'archive') $('[data-filter=all]').click();
     if (b.dataset.view === 'word') refreshWordCount();   // 只更新计数，不自动打开某个词
     if (b.dataset.view === 'parse') refreshParseCount();
     if (b.dataset.view === 'chat') refreshChatCount();
@@ -222,11 +229,23 @@ function resetStage() {
 }
 
 
+const correctionOrder = $('#correction-order');
+correctionOrder.value = localStorage.getItem('sn-order') || 'cloud';
+correctionOrder.onchange = () => localStorage.setItem('sn-order', correctionOrder.value);
+const scene = $('#scene');
+scene.value = localStorage.getItem('sn-scene') || '日常口语';
+scene.onchange = () => localStorage.setItem('sn-scene', scene.value);
 async function correct() {
   const text = $('#p-input').value.trim();
   if (!text) return;
-  state.draft = text;
-  state.revised = '';
+  stopSpeech();
+  state = {draft:text, revised:'', minimal:'', scene:scene.value, record_id:crypto.randomUUID()};
+  const attempt = state;
+  $('#p-min').textContent = '正在批改…';
+  $('#min-title').textContent = '最小修改';
+  $('#natural-title').textContent = state.scene + ' · 地道版';
+  $('#p-src').textContent = '';
+  $('#p-why').disabled = true;
   $('#p-input').value = '';
   setStage(2);
   // 换了新句子，上一句的解析线索和存档状态都得清掉 ——
@@ -245,23 +264,34 @@ async function correct() {
 
   msg('');
   $('#p-save').textContent = '存进档案';
-  $('#p-save').disabled = false;
+  $('#p-save').disabled = true;
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   $('#p-save-note').disabled = false;
-
-  await stream('/api/practice/correct', { text }, (m) => {
-    if (m.delta) { state.revised += m.delta; rev.textContent = state.revised; }
+  let error;
+  await stream('/api/practice/correct', { text, scene:state.scene, order:correctionOrder.value }, m => {
+    if (attempt !== state) return;
+    if (m.delta) state.revised = m.delta;
+    if (m.minimal) state.minimal = m.minimal;
     if (m.source) $('#p-src').textContent = m.source;
-    if (m.warn || m.error) msg(m.warn || m.error);
+    error = m.warn || m.error || error;
   });
+  if (attempt !== state) return;
   rev.classList.remove('caret');
-  if (state.revised.trim()) {
-    renderDiff(state.draft, state.revised);
-    // 改完自动读一遍地道版 —— 这是练口语的，"听到正确的说法"才是重点
-    speak($('#p-revised'), state.revised, $('#p-play-rev'));
+  if (error || !state.minimal || !state.revised) {
+    resetStage();
+    $('#p-input').value = text;
+    toast(error || '批改结果不完整，请重试');
+    return;
   }
+  renderDiff(state.draft, state.minimal);
+  if (state.draft === state.minimal) $('#min-title').textContent = '最小修改 · 与原句相同';
+  if (state.minimal === state.revised) $('#natural-title').textContent += '（与最小修改相同）';
+  rev.innerHTML = wrapWords(state.revised.split(/\s+/));
+  $('#p-why').disabled = $('#p-save').disabled = false;
+  if ($('#v-practice').classList.contains('on')) speak(rev, state.revised, $('#p-play-rev'));
 }
 
+$('#p-play-min').onclick = e => speak($('#p-min'), state.minimal, e.currentTarget);
 $('#p-go').addEventListener('click', correct);
 $('#p-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) correct();
@@ -270,14 +300,15 @@ $('#p-play-draft').addEventListener('click', (e) => speak($('#p-draft'), state.d
 $('#p-play-rev').addEventListener('click', (e) => speak($('#p-revised'), state.revised, e.target));
 
 $('#p-save').addEventListener('click', async (e) => {
-  const r = await (await fetch('/api/practice/save', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ draft: state.draft, revised: state.revised }),
-  })).json();
+  e.target.disabled = true;
+  const r = await post('/api/practice/save', state);
+  e.target.disabled = !!r.ok;
   if (r.ok) {
     e.target.textContent = `✓ 已存档 · 共 ${r.total} 条`;
     e.target.disabled = true;
-    $('#arc-count').textContent = r.total;
+    refreshTotal();
+    refreshPracticeCount();
+    if ($('#p-section').classList.contains('open')) loadPracticeBook();
   } else {
     msg(r.msg || '存档失败');
   }
@@ -294,7 +325,7 @@ function addRound(title, threadSel = '#p-thread') {
   const el = document.createElement('div');
   el.className = 'round open';
   el.innerHTML = `
-    <button class="round-head"><i class="round-num">${n}</i><span>${esc(title)}</span><span class="chev">⌄</span></button>
+    <button class="round-head" data-tip="展开本轮内容或收起"><i class="round-num">${n}</i><span>${esc(title)}</span><span class="chev">⌄</span></button>
     <div class="round-body"><div class="card md"></div></div>`;
   thread.appendChild(el);
 
@@ -307,6 +338,7 @@ function addRound(title, threadSel = '#p-thread') {
 }
 
 async function askWhy(url, body, title) {
+  const attempt = state;
   const round = addRound(title);
   const md = $('.md', round);
   let raw = '';
@@ -319,6 +351,9 @@ async function askWhy(url, body, title) {
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
 
+  if (attempt !== state) return;
+  $('#p-save-note').disabled = false;
+  $('#p-save-note').textContent = '总结这段讨论，存进记录';
   setStage(4);                           // 读完了，追问框和保存按钮才一起滑进来
 }
 
@@ -327,11 +362,10 @@ $('#p-save-note').addEventListener('click', async (e) => {
   const label = btn.textContent;
   btn.textContent = '正在总结…';
   btn.disabled = true;
-  const r = await (await fetch('/api/practice/save-note', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ page, revised: state.revised, draft: state.draft }),
-  })).json();
+  const r = await post('/api/practice/save-note', state);
   if (r.ok) {
+    refreshTotal();
+    refreshPracticeCount();
     btn.textContent = r.summarized ? '✓ 已总结并存进记录' : '✓ 已存进记录';
     // 把实际存进去的那段话显示出来 —— 后端本来就返回了，之前前端丢掉了，
     // 等于让用户存了一段自己没读过的东西进档案
@@ -354,7 +388,7 @@ $('#p-save-note').addEventListener('click', async (e) => {
 
 $('#p-why').addEventListener('click', () => {
   setStage(3);
-  askWhy('/api/practice/why', { draft: state.draft, revised: state.revised }, '为什么这么改');
+  askWhy('/api/practice/why', state, '为什么这么改');
 });
 
 $('#p-again').addEventListener('click', resetStage);
@@ -585,6 +619,7 @@ function setupMic(btn) {
       if (live) { target.value = joinSpeech(base, live); msg('转写请求失败，先用实时字幕的结果'); }
       else msg('转写请求失败：' + err.message);
     } finally {
+      target.dispatchEvent(new Event('input'));
       btn.classList.remove('busy');
       btn.disabled = false;
       cap.classList.remove('on', 'busy');
@@ -770,6 +805,7 @@ $('#w-save-note').addEventListener('click', async (e) => {
 });
 
 function afterWordSaved() {
+  refreshTotal();
   refreshWordCount();
   closeWordBook();                    // 生词本内容变了，下次展开重新取
 }
@@ -1037,8 +1073,8 @@ async function finishQuiz() {
       <div class="label acc">这次暴露的问题</div>
       <div class="card md">${mdToHtml(r.issue || '')}</div>
       <div class="row" style="margin-top:14px">
-        <button class="pill acc" data-q="again">再测一次</button>
-        <button class="pill" data-q="back">回到单词卡</button>
+        <button class="pill acc" data-q="again" data-tip="重新生成一组题目">再测一次</button>
+        <button class="pill" data-q="back" data-tip="回到当前词条">回到单词卡</button>
       </div>
     </div>`;
   $('[data-q=again]', $('#q-result')).addEventListener('click', () => startQuiz(r.word, null));
@@ -1055,7 +1091,7 @@ $('#q-quit').addEventListener('click', quitQuiz);
 
 /* ========== 生词本 ========== */
 async function loadWordBook() {
-  const list = await (await fetch('/api/words')).json();
+  const list = await archiveList('/api/words');
   mountCoverflow({
     deck: $('#w-deck'), pager: $('#w-pager'), foot: $('#w-foot'),
     posEl: $('#w-pos'), dotBox: $('#w-dots'),
@@ -1076,9 +1112,9 @@ async function loadWordBook() {
       <div class="wbig-detail"><div class="wbig-detail-inner">
         <div class="card md">${mdToHtml(w.usage || '（这个词还没有笔记）')}</div>
         <div class="row" style="margin-top:12px">
-          <button class="pill acc" data-act="review">追问这个词</button>
-          <button class="pill" data-act="test">出题测一测</button>
-          <button class="pill" data-act="del" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
+          <button class="pill acc" data-act="review" data-tip="重新打开笔记并继续讨论">追问这个词</button>
+          <button class="pill" data-act="test" data-tip="根据生词笔记出题，完成后更新熟练度">出题测一测</button>
+          <button class="pill" data-act="del" data-tip="删除这条记录，误删可撤销" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
         </div>
       </div></div>`,
     onAction: async (act, w, slide, btn) => {
@@ -1101,7 +1137,7 @@ async function loadWordBook() {
 async function loadPracticeBook() {
   // 全部显示。之前只取 3 条是照搬终端版 /doc 的做法，不是资源考虑；
   // 做成幻灯片之后没有只给 3 条的理由了。
-  const items = await (await fetch('/api/archive?filter=draft')).json();
+  const items = await archiveList('/api/archive?filter=draft');
   mountCoverflow({
     deck: $('#p-deck'), pager: $('#p-pager'), foot: $('#p-foot'),
     posEl: $('#p-pos'), dotBox: $('#p-dots'),
@@ -1121,12 +1157,13 @@ async function loadPracticeBook() {
       </div>
       <div class="wbig-detail"><div class="wbig-detail-inner">
         ${it.old ? `<div class="label">你说的</div><div class="en" style="color:var(--text-3);margin-bottom:10px">${esc(it.old)}</div>` : ''}
-        <div class="label acc">地道版</div>
+        ${it.minimal ? `<div class="label">最小修改</div><div class="en">${esc(it.minimal)}</div>` : ''}
+        <div class="label acc">${esc(it.scene || '地道版')}</div>
         <div class="en" style="margin-bottom:12px">${esc(it.title || '')}</div>
         ${it.note ? `<div class="card md">${mdToHtml(it.note)}</div>` : '<div class="hint">这条没有分析笔记</div>'}
         <div class="row" style="margin-top:12px">
-          <button class="pill" data-act="play">▶ 朗读地道版</button>
-          <button class="pill" data-act="del" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
+          <button class="pill" data-act="play" data-tip="播放这条记录的地道表达">▶ 朗读地道版</button>
+          <button class="pill" data-act="del" data-tip="删除这条记录，误删可撤销" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
         </div>
       </div></div>`,
     onAction: async (act, it, slide, btn) => {
@@ -1194,7 +1231,7 @@ async function showSavedWord(word) {
 }
 
 async function refreshWordCount() {
-  const list = await (await fetch('/api/words')).json();
+  const list = await archiveList('/api/words');
   $('#w-count').textContent = list.length ? `${list.length} 个词` : '还是空的';
 }
 
@@ -1214,7 +1251,8 @@ async function analyzeSentence(sentence) {
   $('#s-thread').innerHTML = '';
   $('#s-saved').innerHTML = '';
   $('#s-save').textContent = '总结成复习笔记';
-  $('#s-save').disabled = false;
+  $('#s-save').disabled = true;
+  $('#s-more-send').disabled = true;
   $('#s-next').classList.remove('pulse');
   parseMsg('');
 
@@ -1228,6 +1266,8 @@ async function analyzeSentence(sentence) {
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  $('#s-save').disabled = $('#s-more-send').disabled = !raw.trim();
+  if (!raw.trim()) $('#s-input').value = sentence;
 }
 
 bindSend('#s-input', '#s-go', analyzeSentence);
@@ -1246,7 +1286,11 @@ bindSend('#s-more', '#s-more-send', async (question) => {
     if (m.warn || m.error) parseMsg(m.warn || m.error);
   });
   md.classList.remove('caret');
-  if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  if (raw.trim()) {
+    md.innerHTML = mdToHtml(raw);
+    $('#s-save').textContent = '总结成复习笔记';
+    $('#s-save').disabled = false;
+  }
 });
 
 $('#s-save').addEventListener('click', async (e) => {
@@ -1263,6 +1307,7 @@ $('#s-save').addEventListener('click', async (e) => {
      </div>`;
   $('#s-saved .md').innerHTML = mdToHtml(r.note || '');
   $('#s-next').classList.add('pulse');
+  refreshTotal();
   refreshParseCount();
   $('#s-deck').innerHTML = '';
   $('#s-pager').hidden = true;
@@ -1294,7 +1339,7 @@ $('#s-review').addEventListener('click', async (e) => {
 
 /* 过往笔记也走通用轮播，跟生词本、练习记录同一套交互 */
 async function loadParseBook() {
-  const items = await (await fetch('/api/archive?filter=parse')).json();
+  const items = await archiveList('/api/archive?filter=parse');
   mountCoverflow({
     deck: $('#s-deck'), pager: $('#s-pager'), foot: $('#s-foot'),
     posEl: $('#s-pos'), dotBox: $('#s-dots'),
@@ -1309,7 +1354,7 @@ async function loadParseBook() {
       <div class="wbig-detail"><div class="wbig-detail-inner">
         <div class="card md">${mdToHtml((it.title || '') + '\n\n' + (it.body || ''))}</div>
         <div class="row" style="margin-top:12px">
-          <button class="pill" data-act="del" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
+          <button class="pill" data-act="del" data-tip="删除这条记录，误删可撤销" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
         </div>
       </div></div>`,
     onAction: async (act, it) => {
@@ -1341,13 +1386,13 @@ $('#s-book').addEventListener('click', (e) => {
 });
 
 async function refreshParseCount() {
-  const items = await (await fetch('/api/archive?filter=parse')).json();
+  const items = await archiveList('/api/archive?filter=parse');
   $('#s-count').textContent = items.length ? `${items.length} 条` : '还是空的';
 }
 
 /* ==================== 英语答疑 ==================== */
 async function loadChatBook() {
-  const items = await (await fetch('/api/archive?filter=chat')).json();
+  const items = await archiveList('/api/archive?filter=chat');
   mountCoverflow({
     deck: $('#c-deck'), pager: $('#c-pager'), foot: $('#c-foot'),
     posEl: $('#c-pos'), dotBox: $('#c-dots'),
@@ -1361,7 +1406,7 @@ async function loadChatBook() {
       <div class="wbig-detail"><div class="wbig-detail-inner">
         <div class="card md">${mdToHtml(it.body || '')}</div>
         <div class="row" style="margin-top:12px">
-          <button class="pill" data-act="del" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
+          <button class="pill" data-act="del" data-tip="删除这条记录，误删可撤销" style="margin-left:auto;background:#5a2523;color:#f0c9c6">删除</button>
         </div>
       </div></div>`,
     onAction: async (act, it) => {
@@ -1393,7 +1438,7 @@ $('#c-book').addEventListener('click', (e) => {
 });
 
 async function refreshChatCount() {
-  const items = await (await fetch('/api/archive?filter=chat')).json();
+  const items = await archiveList('/api/archive?filter=chat');
   $('#c-count').textContent = items.length ? `${items.length} 条` : '还是空的';
 }
 
@@ -1411,14 +1456,16 @@ function renderCards(items, box, onChange) {
     const tips = [long ? '点击展开全文' : '', '左滑删除'].filter(Boolean).join(' · ');
     return `
     <div class="arc-wrap" style="animation-delay:${i * 45}ms">
-      <button class="arc-del" data-kind="${it.kind}" data-id="${it.id}">删除</button>
+      <button data-tip="删除后可以撤销" class="arc-del" data-kind="${it.kind}" data-id="${it.id}">删除</button>
       <div class="arc-card ${it.kind === 'draft' ? 'draft-kind' : ''}${long ? ' expandable' : ''}"
            ${long ? 'data-exp' : ''} title="${tips}">
         <div class="arc-head">
-          <span class="kind">${it.kindLabel}</span><span class="when">${it.when}</span>
+          <span class="kind">${it.kindLabel}</span><span class="when">${esc(it.when)}</span>
           ${long ? '<span class="chev">⌄</span>' : ''}
         </div>
         ${it.old ? `<div class="arc-old en">${esc(it.old)}</div>` : ''}
+        ${it.minimal ? `<div class="en">最小修改 · ${esc(it.minimal)}</div>` : ''}
+        ${it.scene ? `<div class="label acc">${esc(it.scene)}</div>` : ''}
         ${it.title ? `<div class="arc-new en">${esc(it.title)}</div>` : ''}
         ${extra ? `<div class="arc-body">${mdToHtml(extra)}</div>` : ''}
       </div>
@@ -1495,13 +1542,22 @@ function enableSwipe(wrap) {
   }, { passive: false });
 }
 
+async function archiveList(url) {
+  try {
+    const data = await (await fetch(url)).json();
+    if (Array.isArray(data)) return data;
+    toast(data.msg || '读取学习记录失败');
+  } catch { toast('无法读取学习记录，请检查服务'); }
+  return [];
+}
+
 async function post(url, body) {
   try {
     const res = await fetch(url, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({...body,page}),
     });
-    if (res.ok) return await res.json();
+    if (res.ok || res.status === 409) return await res.json();
   } catch {}
   return {ok:false, msg:'请求失败，请检查服务后重试'};
 }
@@ -1513,7 +1569,7 @@ function toast(text, actionLabel, onAction, ms = 6000) {
   clearTimeout(toastTimer);
   const box = $('#toast');
   box.innerHTML = `<span>${esc(text)}</span>` +
-    (actionLabel ? `<button class="toast-act">${esc(actionLabel)}</button>` : '');
+    (actionLabel ? `<button class="toast-act" data-tip="执行提示中的操作">${esc(actionLabel)}</button>` : '');
   box.classList.add('on');
   if (actionLabel) {
     $('.toast-act', box).addEventListener('click', () => {
@@ -1526,7 +1582,7 @@ function toast(text, actionLabel, onAction, ms = 6000) {
 
 /* ==================== 档案 ==================== */
 async function loadArchive(filter) {
-  const items = await (await fetch('/api/archive?filter=' + filter)).json();
+  const items = await archiveList('/api/archive?filter=' + filter);
   if (filter === 'all') $('#arc-count').textContent = items.length;  // 导航上是总数，不跟着筛选变
   renderCards(items, $('#a-list'), () => loadArchive(filter));
 }
@@ -1630,7 +1686,7 @@ document.addEventListener('click', e => {
 }, true);
 
 async function refreshPracticeCount() {
-  const items = await (await fetch('/api/archive?filter=draft')).json();
+  const items = await archiveList('/api/archive?filter=draft');
   $('#p-count').textContent = items.length ? `${items.length} 条` : '还是空的';
 }
 
@@ -1678,6 +1734,9 @@ document.addEventListener('click', hideTip, true);
 window.addEventListener('scroll', hideTip, { passive: true });
 
 /* ========== 初始 ========== */
-fetch('/api/archive?filter=all').then((r) => r.json())
-  .then((items) => { $('#arc-count').textContent = items.length; });
+async function refreshTotal() {
+  const items = await archiveList('/api/archive?filter=all');
+  $('#arc-count').textContent = items.length;
+}
+refreshTotal();
 refreshPracticeCount();

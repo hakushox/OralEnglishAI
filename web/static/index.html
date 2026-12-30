@@ -10,7 +10,7 @@
 <div class="shell">
 
   <nav class="nav">
-    <button data-view="practice" class="on" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案">练习</button>
+    <button data-view="practice" class="on" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案">表达批改</button>
     <button data-view="word" data-tip="查单词或短语的地道用法和例句，加进生词本，还能出题自测">单词</button>
     <button data-view="parse" data-tip="拆解复杂句子的结构，弄懂它为什么这么写，可存成复习笔记">长难句</button>
     <button data-view="chat" data-tip="中英文混合提问，结合上下文辨析、批改或解释">英语答疑</button>
@@ -28,35 +28,47 @@
 
       <!-- ① 输入 -->
       <div class="st1">
+        <div class="row" style="margin-bottom:12px">
+          <label class="hero-label" for="scene">表达场景</label>
+          <select id="scene" class="choice"><option>日常口语</option><option>日常写作</option><option>正式写作</option></select>
+          <select id="correction-order" class="choice" aria-label="批改模型顺序" data-tip="优先来源失败后尝试另一来源">
+            <option value="cloud">云端优先</option><option value="local">本地优先</option>
+          </select>
+        </div>
         <div class="field">
-          <textarea id="p-input" rows="3" placeholder="写一句英文，或者点右下角的麦克风说"></textarea>
-          <button class="mic-btn" data-mic="#p-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）">🎙</button>
+          <textarea id="p-input" rows="3" placeholder="写下英文原句或段落，也可以点麦克风说"></textarea>
+          <button class="mic-btn" data-mic="#p-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
           <div class="wave" data-wave></div>
         </div>
         <div class="row" style="margin-top:12px">
           <button class="pill acc" id="p-go" data-tip="把你写的句子改成地道说法，并朗读一遍">改一改</button>
-          <span class="hint">⌘ + Enter 提交</span>
+          <span class="hint">⌘ / Ctrl + Enter 提交 · 优先模型失败后换另一端重试</span>
         </div>
       </div>
 
       <!-- ②③④ 句子区（进入解析后缩小退场当上下文） -->
       <div class="st2up sent">
-        <div class="label">你说的</div>
+        <div class="label">原句</div>
         <div class="line">
           <span class="draft en" id="p-draft"></span>
-          <button class="ico" id="p-play-draft" aria-label="朗读原句">🔊</button>
+          <button class="ico" id="p-play-draft" aria-label="朗读原句" data-tip="朗读原句">🔊</button>
         </div>
-        <div class="label acc">地道版</div>
+        <div class="label" id="min-title">最小修改</div>
+        <div class="line">
+          <span class="revised en" id="p-min"></span>
+          <button class="ico" id="p-play-min" aria-label="朗读最小修改版" data-tip="只听必要改动后的句子">🔊</button>
+        </div>
+        <div class="label acc" id="natural-title">地道版</div>
         <div class="line">
           <span class="revised en" id="p-revised"></span>
-          <button class="ico" id="p-play-rev" aria-label="朗读地道版">🔊</button>
+          <button class="ico" id="p-play-rev" aria-label="朗读地道版" data-tip="朗读地道版">🔊</button>
         </div>
       </div>
 
       <!-- ② 下一步是邀请；存档是并列的次要动作，有标签、位置固定 -->
       <div class="st2 row">
         <button class="invite" id="p-why" data-tip="让模型逐点讲清改动的原因，之后可以继续追问">想知道为什么这么改<span class="chev">⌄</span></button>
-        <button class="pill" id="p-save" style="margin-left:auto">存进档案</button>
+        <button class="pill" id="p-save" data-tip="保存原句、最小修改和场景表达" style="margin-left:auto">存进档案</button>
       </div>
 
       <!-- ③④ 解析线索：每轮一条，旧的折叠成一行，随时能翻回去 -->
@@ -67,10 +79,10 @@
         <div class="inrow">
           <div class="field single">
             <input type="text" id="p-why-input" placeholder="还有什么不解？">
-            <button class="mic-btn" data-mic="#p-why-input" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）">🎙</button>
+            <button class="mic-btn" data-mic="#p-why-input" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
             <div class="wave" data-wave></div>
           </div>
-          <button class="pill acc" id="p-why-send">追问</button>
+          <button class="pill acc" id="p-why-send" data-tip="结合前面的批改继续问">追问</button>
         </div>
         <!-- 保存整段讨论：固定在线索末尾，不再是每轮角上一个小图标 -->
         <div class="row" style="margin-top:14px">
@@ -96,9 +108,9 @@
         </button>
         <div class="section-body">
           <div class="pager" id="p-pager" hidden>
-            <button class="pager-nav" id="p-prev" aria-label="上一条">‹</button>
+            <button class="pager-nav" id="p-prev" aria-label="上一条" data-tip="上一条">‹</button>
             <div class="cover" id="p-deck"></div>
-            <button class="pager-nav" id="p-next-card" aria-label="下一条">›</button>
+            <button class="pager-nav" id="p-next-card" aria-label="下一条" data-tip="下一条">›</button>
           </div>
           <div class="pager-foot" id="p-foot" hidden>
             <span class="deck-pos" id="p-pos"></span>
@@ -128,7 +140,7 @@
         <div class="inrow">
           <div class="field single">
             <input type="text" id="w-add" placeholder="输入单词或短语，回车查询">
-            <button class="mic-btn" data-mic="#w-add" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）">🎙</button>
+            <button class="mic-btn" data-mic="#w-add" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
             <div class="wave" data-wave></div>
           </div>
           <button class="pill acc hero-btn" id="w-go" data-tip="查这个词的音标、释义、搭配、用法提示和近义词辨析">查询</button>
@@ -140,10 +152,10 @@
       <div class="st2up wcard">
         <div class="wcard-head">
           <span class="wcard-word en" id="w-word"></span>
-          <button class="ico" id="w-play" aria-label="朗读这个词">🔊</button>
+          <button class="ico" id="w-play" aria-label="朗读这个词" data-tip="朗读这个词">🔊</button>
           <span class="stars" id="w-stars" title="地道/高级程度"></span>
           <span class="wcard-badge" id="w-badge"></span>
-          <button class="pill ghost" id="w-cam">剑桥词典 ↗</button>
+          <button class="pill ghost" id="w-cam" data-tip="打开剑桥词典网页核对原始词条">剑桥词典 ↗</button>
         </div>
 
         <div class="thread" id="w-thread"></div>
@@ -158,14 +170,14 @@
           <div class="inrow" style="margin-top:14px">
             <div class="field single">
               <input type="text" id="w-more" placeholder="关于这个词还有什么不解？">
-              <button class="mic-btn" data-mic="#w-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）">🎙</button>
+              <button class="mic-btn" data-mic="#w-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="w-more-send" data-tip="基于上面的解析继续问，只答你问的这一点">追问</button>
           </div>
           <div class="row" style="margin-top:14px">
-            <button class="pill acc big" id="w-save-note">总结这个词，存进生词本</button>
-            <button class="invite subtle" id="w-next" style="margin-left:auto">查下一个词<span class="chev">⌄</span></button>
+            <button class="pill acc big" id="w-save-note" data-tip="把讨论整理成一条生词笔记，同名时更新已有笔记">总结这个词，存进生词本</button>
+            <button class="invite subtle" id="w-next" data-tip="回到查词输入框" style="margin-left:auto">查下一个词<span class="chev">⌄</span></button>
           </div>
           <div id="w-saved"></div>
         </div>
@@ -189,7 +201,7 @@
             <div class="field single">
               <input type="text" id="q-answer" placeholder="写下你的答案，回车提交">
               <button class="mic-btn" data-mic="#q-answer" data-lang="en"
-                      aria-label="语音输入（说英文）" title="语音输入（说英文）">🎙</button>
+                      aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="q-submit" data-tip="提交这一题的答案">提交</button>
@@ -213,9 +225,9 @@
         </button>
         <div class="section-body">
           <div class="pager" id="w-pager" hidden>
-            <button class="pager-nav" id="w-prev" aria-label="上一个词">‹</button>
+            <button class="pager-nav" id="w-prev" aria-label="上一个词" data-tip="上一个词">‹</button>
             <div class="cover" id="w-deck"></div>
-            <button class="pager-nav" id="w-next-card" aria-label="下一个词">›</button>
+            <button class="pager-nav" id="w-next-card" aria-label="下一个词" data-tip="下一个词">›</button>
           </div>
           <div class="pager-foot" id="w-foot" hidden>
             <span class="deck-pos" id="w-pos"></span>
@@ -237,8 +249,8 @@
         <div class="hero-label">拆一句长难句</div>
         <div class="inrow">
           <div class="field">
-            <textarea id="s-input" rows="2" placeholder="贴一句想拆解的句子，⌘ + Enter 提交"></textarea>
-            <button class="mic-btn" data-mic="#s-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）">🎙</button>
+            <textarea id="s-input" rows="2" placeholder="贴一句想拆解的句子，⌘ / Ctrl + Enter 提交"></textarea>
+            <button class="mic-btn" data-mic="#s-input" data-lang="en" aria-label="语音输入（说英文）" title="语音输入（说英文）" data-tip="语音输入（说英文）">🎙</button>
             <div class="wave" data-wave></div>
           </div>
           <button class="pill acc hero-btn" id="s-go" data-tip="拆解句子结构：主干、从句、难点，必要时给同类句型举例">分析</button>
@@ -249,20 +261,20 @@
       <div class="st2up">
         <div class="line" style="margin-bottom:10px">
           <span class="en" id="s-sentence" style="font-size:19px;line-height:1.65"></span>
-          <button class="ico" id="s-play" aria-label="朗读这句">🔊</button>
+          <button class="ico" id="s-play" aria-label="朗读这句" data-tip="朗读这句">🔊</button>
         </div>
         <div class="thread" id="s-thread"></div>
         <div class="s-ready">
           <div class="inrow" style="margin-top:14px">
             <div class="field single">
               <input type="text" id="s-more" placeholder="还有什么不解？">
-              <button class="mic-btn" data-mic="#s-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）">🎙</button>
+              <button class="mic-btn" data-mic="#s-more" data-lang="zh" aria-label="语音输入（说中文）" title="语音输入（说中文）" data-tip="语音输入（说中文）">🎙</button>
               <div class="wave" data-wave></div>
             </div>
             <button class="pill acc" id="s-more-send" data-tip="基于上面的分析继续问">追问</button>
           </div>
           <div class="row" style="margin-top:14px">
-            <button class="pill acc big" id="s-save">总结成复习笔记</button>
+            <button class="pill acc big" id="s-save" data-tip="保留原句、主干和追问结论，存进档案">总结成复习笔记</button>
             <button class="invite subtle restart" id="s-next" style="margin-left:auto" data-tip="清掉当前这一轮，回到输入框重新开始">换一句<span class="chev">↻</span></button>
           </div>
           <div id="s-saved"></div>
@@ -282,9 +294,9 @@
           </div>
           <div id="s-report"></div>
           <div class="pager" id="s-pager" hidden>
-            <button class="pager-nav" id="s-prev" aria-label="上一条">‹</button>
+            <button class="pager-nav" id="s-prev" aria-label="上一条" data-tip="上一条">‹</button>
             <div class="cover" id="s-deck"></div>
-            <button class="pager-nav" id="s-next-card" aria-label="下一条">›</button>
+            <button class="pager-nav" id="s-next-card" aria-label="下一条" data-tip="下一条">›</button>
           </div>
           <div class="pager-foot" id="s-foot" hidden>
             <span class="deck-pos" id="s-pos"></span>
@@ -344,9 +356,9 @@
         </button>
         <div class="section-body">
           <div class="pager" id="c-pager" hidden>
-            <button class="pager-nav" id="c-prev" aria-label="上一条">‹</button>
+            <button class="pager-nav" id="c-prev" aria-label="上一条" data-tip="上一条">‹</button>
             <div class="cover" id="c-deck"></div>
-            <button class="pager-nav" id="c-next-card" aria-label="下一条">›</button>
+            <button class="pager-nav" id="c-next-card" aria-label="下一条" data-tip="下一条">›</button>
           </div>
           <div class="pager-foot" id="c-foot" hidden>
             <span class="deck-pos" id="c-pos"></span>
@@ -362,11 +374,11 @@
   <!-- ==================== 档案 ==================== -->
   <section class="view" id="v-archive">
     <div class="row" style="margin-bottom:18px">
-      <button class="pill acc" data-filter="all">全部</button>
-      <button class="pill" data-filter="draft">造句</button>
-      <button class="pill" data-filter="word">单词</button>
-      <button class="pill" data-filter="parse">句型</button>
-      <button class="pill" data-filter="chat">对话</button>
+      <button class="pill acc" data-filter="all" data-tip="查看全部记录">全部</button>
+      <button class="pill" data-filter="draft" data-tip="查看造句记录">造句</button>
+      <button class="pill" data-filter="word" data-tip="查看单词记录">单词</button>
+      <button class="pill" data-filter="parse" data-tip="查看句型记录">句型</button>
+      <button class="pill" data-filter="chat" data-tip="查看对话记录">对话</button>
       <button class="pill ghost" id="a-analyze" data-tip="读你最近 30 条造句，找出反复出现的句式和用词习惯" style="margin-left:auto">分析我的语法习惯</button>
     </div>
     <div id="a-report"></div>

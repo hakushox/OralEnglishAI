@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 from fastapi import Request, Body, FastAPI, File, Form, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 import review
@@ -28,6 +28,12 @@ STATIC_DIR = bundle.resource('web', 'static')
 
 app = FastAPI(title='SpeakNatural')
 app.include_router(dialogs.router)
+
+
+@app.exception_handler(store.ArchiveError)
+async def archive_error(request, exc):
+    return JSONResponse({'ok': False, 'msg': '学习文件无法读取，已停止写入。请检查原文件和备份。'},
+                        status_code=409)
 
 
 class NoCacheStatic(StaticFiles):
@@ -83,7 +89,10 @@ def correct(payload: dict = Body(...)):
     text = (payload.get('text') or '').strip()
     if not text:
         return ndjson(iter([{'error': '（没有收到内容）'}]))
-    return ndjson(engine.stream_correction(text))
+    scene = payload.get('scene', '日常口语')
+    if scene not in ('日常口语', '日常写作', '正式写作'):
+        scene = '日常口语'
+    return ndjson(engine.stream_correction(text, scene, local_first=payload.get('order') == 'local'))
 
 
 # 用页面随机标识隔离追问，防止不同窗口互相串题。只在完整回答后追加。
@@ -128,7 +137,11 @@ def followup(request: Request, payload: dict = Body(...)):
 @app.post('/api/practice/why')
 def why(payload: dict = Body(...)):
     return _start(payload, 'practice', engine.build_why_messages(
-        payload.get('draft', ''), payload.get('revised', '')))
+        payload.get('draft', ''), payload.get('revised', ''), payload.get('minimal', ''), payload.get('scene', '日常口语')))
+
+
+def _practice_info(payload):
+    return {k: str(payload.get(k) or '') for k in ('record_id', 'minimal', 'scene')}
 
 
 @app.post('/api/practice/save')
@@ -137,7 +150,7 @@ async def save(payload: dict = Body(...)):
     revised = (payload.get('revised') or '').strip()
     if not revised:
         return {'ok': False, 'msg': '没有可保存的内容'}
-    total = store.append_record(draft, revised)
+    total = store.append_record(draft, revised, **_practice_info(payload))
     return {'ok': True, 'total': total}
 
 
@@ -167,7 +180,7 @@ def save_note(payload: dict = Body(...)):
     else:
         note = answers[-1]
 
-    matched = store.add_note(revised, note, draft)
+    matched = store.add_note(revised, note, draft, **_practice_info(payload))
     return {'ok': True, 'matched': matched, 'summarized': len(answers) > 1, 'note': note}
 
 
