@@ -148,7 +148,7 @@ mac 75M / 1分14秒，Windows 104M / 1分57秒。
 - **Intel Mac 做不了**，不是偷懒：`faster-whisper` 硬依赖 `onnxruntime>=1.14`，
   而 onnxruntime 最后一个 macOS x86_64 轮子是 2021 年的 1.9.0。要支持 Intel Mac
   只能放弃本地语音识别，或者自己编译 onnxruntime。
-- Windows 只在 CI 上构建过，没在真 Windows 机器上跑过。
+- CI 用 macos-15 和 windows-2025 打包并启动检查，windows-11-arm 解压同一份 x64 包做兼容检查。启动检查不覆盖实际录音、模型推理与设备性能。CI 只写密钥占位值。
 
 ## 怎么跑
 
