@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from web import dialogs, engine, store
+from web import dialogs, engine, runtime, store
 
 
 class LearningTests(unittest.TestCase):
@@ -13,9 +13,9 @@ class LearningTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
-        for module, attr in [(store, 'RECORDS'), (store, 'WORDS_SUMMARY_LOG'),
+        for module, attr in [(runtime, 'SAVE_DIR'), (store, 'RECORDS'), (store, 'WORDS_SUMMARY_LOG'),
                              (store, 'PARSE_SUMMARY_LOG'), (store, 'CHAT_SUMMARY_LOG'), (dialogs, 'DATABASE')]:
-            change = patch.object(module, attr, root / attr)
+            change = patch.object(module, attr, root if attr == 'SAVE_DIR' else root / attr)
             change.start()
             self.addCleanup(change.stop)
 

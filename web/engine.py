@@ -21,7 +21,7 @@ from itertools import chain
 import ollama
 
 import review
-from web import credentials, models, prompts, store, structured
+from web import credentials, models, prompts, routing, store, structured
 from web.prompts import CORRECT_SINGLE_SYSTEM_PROMPT, CORRECTION_SYSTEM_PROMPT
 
 # ---------- 本地模型 ----------
@@ -63,7 +63,7 @@ def source_label(name, model, headers):
     return ' · '.join(parts)
 
 
-def stream_cloud(messages, temperature=0.2, *, schema=None):
+def stream_cloud(messages, temperature=0.2, *, schema=None, target=''):
     """按顺序尝试每个供应商/模型，第一个能吐出内容的就用它。
 
     **为什么吐字之后就不再换供应商**：内容一旦 yield 给前端就收不回来了。
@@ -74,7 +74,12 @@ def stream_cloud(messages, temperature=0.2, *, schema=None):
     """
     global _start
     combos = _combos()
+    if target:
+        combos = [(name, client, model) for name, client, model in combos
+                  if target in (name, name + '/' + model)]
     if not combos:
+        yield {'error': '所选云端模型不可用，请检查平台密钥和模型设置' if target else
+                        '没有可用的云端密钥，请在设置中配置 Groq 或 Cloudflare'}
         return
 
     failure = '云端模型没有返回内容'
@@ -111,7 +116,7 @@ def stream_cloud(messages, temperature=0.2, *, schema=None):
             continue
 
         _start = pos
-        yield {'source': source_label(name, model, raw.headers)}
+        yield {'source': switched(source_label(name, model, raw.headers), failure if i else '')}
         yield {'delta': first}
         try:
             for piece in gen:
@@ -132,7 +137,9 @@ def stream_local(messages, temperature=0.2, *, module='default', schema=None):
                          '未检测到本地对话模型，请在设置中检查模型')}
         return
     try:
-        model = models.choose(catalog, models.preferences(), module)
+        prefs = models.preferences()
+        model = models.choose(catalog, prefs, module)
+        requested = prefs.get(module) or prefs.get('default')
     except store.ArchiveError:
         yield {'error': '本地模型设置无法读取，请检查 local-models.json 及其备份'}
         return
@@ -163,7 +170,8 @@ def stream_local(messages, temperature=0.2, *, module='default', schema=None):
                 continue
             if not started:
                 started = True
-                yield {'source': f'本地 / {model}'}
+                reason = '指定的本地模型不可用' if requested and requested != model else ''
+                yield {'source': switched(f'本地 / {model}', reason)}
             yield {'delta': piece}
         if not started:
             yield {'error': f'{model} 没有返回正文，请重试或更换模型'}
@@ -178,33 +186,34 @@ def stream_local(messages, temperature=0.2, *, module='default', schema=None):
 
 # ---------- 组合：优先 + 兜底 ----------
 
-def _with_fallback(*factories):
-    """依次尝试若干个来源，谁先吐出正文就用谁；全都没内容才报错。
+def switched(origin, reason):
+    if not origin or not reason:
+        return origin
+    if reason.startswith('没有可用的云端密钥'):
+        reason = '无可用云端密钥'
+    return origin + ' · 切换：' + reason.split('，')[0]
 
-    注意 factories 传的是「无参函数」不是生成器对象 —— 生成器一旦创建就开始占资源，
-    而且只能消费一次，必须等轮到它了再现造。
-    """
+
+def stream_answer(messages, temperature=0.2, *, module='default'):
+    # 仅在尚未输出正文时换来源。一次回答只读取一次模型策略。
+    devices, target = routing.plan(module)
     errors = []
-    for factory in factories:
+    for device in devices:
+        events = (stream_local(messages, temperature, module=module) if device
+                  else stream_cloud(messages, temperature, target=target))
         produced = False
-        for event in factory():
+        for event in events:
             if event.get('error'):
                 errors.append(event['error'])
                 continue
+            if event.get('source') and errors:
+                event = dict(event, source=switched(event['source'], errors[-1]))
             if event.get('delta'):
                 produced = True
             yield event
         if produced:
             return
     yield {'error': '。'.join(errors) or '没有可用的模型，请检查设置'}
-
-
-def stream_answer(messages, temperature=0.2, *, module='default'):
-    """通用问答：云端优先 + 本地兜底（CLAUDE.md 的硬约定）"""
-    return _with_fallback(
-        lambda: stream_cloud(messages, temperature),
-        lambda: stream_local(messages, temperature, module=module),
-    )
 
 
 # ---------- 具体业务 ----------
@@ -214,7 +223,9 @@ def structured_answer(messages, kind, temperature, module, local_first=False):
     definition = structured.SCHEMAS[kind]
     problems = []
     partial, partial_source = {}, ''
-    for device in ((True, False) if local_first else (False, True)):
+    devices, target = routing.plan(module, local_first)
+    for device in devices:
+        reason = problems[-1] if problems else ''
         fields = {}
         previous_source = ''
         for attempt in range(2):
@@ -228,7 +239,7 @@ def structured_answer(messages, kind, temperature, module, local_first=False):
                     schema = structured.record(**{key: structured.TEXT for key in missing})
             temp = temperature if not attempt else 0.0
             events = list(stream_local(request, temp, module=module, schema=schema) if device
-                          else stream_cloud(request, temp, schema=schema))
+                          else stream_cloud(request, temp, schema=schema, target=target))
             if not events:
                 break
             failure = next((e['error'] for e in events if e.get('error')), None)
@@ -236,6 +247,7 @@ def structured_answer(messages, kind, temperature, module, local_first=False):
                 problems.append(failure)
                 break
             data, origin = with_source(events, collect_json)
+            origin = switched(origin, reason)
             # 断流即使碰巧留下可解析的 JSON，也不能据此判题或保存。
             if kind == 'correction':
                 valid = structured.correction_fields(data)
@@ -339,8 +351,18 @@ def with_source(events, reader):
     return reader(capture()), origin
 
 
+class ModelUnavailable(Exception):
+    """只携带可公开展示的模型调用错误。"""
+
+
 def answer(messages, temperature=0.2, *, structured=None, module='default'):
     if structured:
-        result, origin, _ = structured_answer(messages, structured, temperature, module)
+        result, origin, problem = structured_answer(messages, structured, temperature, module)
+        if problem and structured != 'grade':
+            raise ModelUnavailable(problem)
         return result, origin
-    return with_source(stream_answer(messages, temperature, module=module), collect)
+    events = list(stream_answer(messages, temperature, module=module))
+    for event in events:
+        if event.get('error') or event.get('warn'):
+            raise ModelUnavailable(event.get('error') or event['warn'])
+    return with_source(events, collect)

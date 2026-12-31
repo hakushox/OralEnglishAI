@@ -17,6 +17,7 @@ class ReleaseTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.folder = Path(self.temp.name)
+        self.enterContext(patch.object(runtime, 'SAVE_DIR', self.folder))
         self.client = TestClient(app, base_url='http://127.0.0.1:8790')
         self.addCleanup(self.client.close)
         self.headers = {'origin': 'http://127.0.0.1:8790', 'x-speaknatural': runtime.INSTANCE}
@@ -244,6 +245,72 @@ class ReleaseTests(unittest.TestCase):
                 self.assertFalse(self.client.post('/api/' + save, json=body).json()['ok'])
             summarize.assert_not_called()
 
+
+    def test_routes_and_strict_local(self):
+        from web import engine, routing
+        url = '/api/model/routing'
+        config = {'mode':'local', 'modules':{'chat':'cloud'}, 'cloud':{}}
+        self.assertEqual(403, self.client.post(url, json=config).status_code)
+        self.assertFalse(self.client.post(url, headers=self.headers, json=dict(config, mode='bad')).json()['ok'])
+        self.assertFalse(self.client.post(url, headers=self.headers, json=dict(config, cloud={'chat':'bad'})).json()['ok'])
+        self.assertTrue(self.client.post(url, headers=self.headers, json=config).json()['ok'])
+        with patch.object(engine, 'stream_cloud') as cloud, patch.object(engine, 'stream_local', return_value=[{'error':'不可用'}]), \
+                patch('web.server.tts.synthesize') as online:
+            for module in routing.MODULES:
+                self.assertIn('error', list(engine.stream_answer([], module=module))[0])
+                self.assertTrue(self.client.post('/api/tts', json={'text':'x','module':module}).json()['device_only'])
+            self.assertIn('error', list(engine.stream_correction('x'))[0])
+            cloud.assert_not_called()
+            online.assert_not_called()
+        routing.path().write_text('{', encoding='utf8')
+        self.assertEqual(routing.plan('word')[0], (True,))
+
+    def test_cloud_only_never_falls_back(self):
+        from web import engine, routing
+        self.assertTrue(routing.save({'mode':'cloud','modules':{},'cloud':{}}))
+        with patch.object(engine, '_combos', return_value=[]), patch.object(engine, 'stream_local') as local:
+            self.assertIn('密钥', list(engine.stream_correction('x', local_first=True))[0]['error'])
+            self.assertIn('密钥', list(engine.stream_answer([]))[0]['error'])
+            self.assertIn('密钥', self.client.post('/api/lookup', json={'word':'word'}).json()['msg'])
+            local.assert_not_called()
+
+    def test_shared_tools_use_calling_module(self):
+        from web import routing
+        self.assertTrue(routing.save({'mode':'custom', 'modules':{'parse':'local','archive':'cloud'}, 'cloud':{}}))
+        with patch('web.server.store.recent_md', return_value=['one','two']), \
+                patch('web.engine.stream_local', return_value=[{'delta':'本机'}]), \
+                patch('web.engine.stream_cloud', return_value=[{'delta':'云端'}]):
+            for module, value in [('archive','云端'), ('parse','本机')]:
+                payload = {'module':module, 'word':'hello'}
+                self.assertIn(value, self.client.post('/api/parse/review', json=payload).text)
+                self.assertEqual(value, self.client.post('/api/lookup', json=payload).json()['def'])
+
+    def test_module_target_and_reason(self):
+        from web import engine, routing
+        model = routing.cloud_options()['groq'][0]
+        self.assertTrue(routing.save({'mode':'custom','modules':{'chat':'cloud','word':'local','parse':'local_first'},
+                                      'cloud':{'default':'cloudflare','chat':'groq/'+model}}))
+        self.assertEqual(routing.plan('word'), ((True,), ''))
+        self.assertEqual(routing.plan('parse'), ((True, False), 'cloudflare'))
+        self.assertEqual(routing.plan('chat'), ((False,), 'groq/'+model))
+        self.assertEqual(routing.plan('archive'), ((False, True), 'cloudflare'))
+        chosen, other = Mock(), Mock()
+        chosen.chat.completions.with_raw_response.create.side_effect = RuntimeError()
+        with patch.object(engine, '_combos', return_value=[('groq', chosen, model), ('groq', other, 'other')]), \
+                patch.object(engine, 'stream_local', return_value=[{'source':'本地 / test'}, {'delta':'ok'}]):
+            self.assertIn('error', list(engine.stream_answer([], module='chat'))[0])
+            chosen.chat.completions.with_raw_response.create.assert_called_once()
+            other.chat.completions.with_raw_response.create.assert_not_called()
+            self.assertIn('切换：', list(engine.stream_answer([], module='archive'))[0]['source'])
+
+    def test_structured_fallback_label(self):
+        from web import engine
+        with patch.object(engine, '_combos', return_value=[]), \
+                patch.object(engine, 'stream_local', return_value=[{'source':'本地 / 4b'},
+                    {'delta':'{"minimal":"ok","natural":"ok"}'}]):
+            result, = engine.stream_correction('ok')
+            self.assertIn('无可用云端密钥', result['source'])
+            self.assertEqual('ok', result['delta'])
 
     def test_stable_release_only(self):
         self.assertIsNone(updates.select_release({'tag_name': 'v1.3.8'}, 'win32'))

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 
 import review
 
-from web import dialogs, bundle, engine, prompts, stt, store, tts, setup, updates
+from web import dialogs, bundle, engine, prompts, routing, stt, store, tts, setup, updates
 
 # 不能写 Path(__file__).parent —— 打包后 __file__ 在 archive 里，目录并不存在
 STATIC_DIR = bundle.resource('web', 'static')
@@ -30,6 +30,11 @@ app = FastAPI(title='SpeakNatural')
 app.include_router(dialogs.router)
 app.include_router(setup.router)
 app.include_router(updates.router)
+
+
+@app.exception_handler(engine.ModelUnavailable)
+async def unavailable(request, exc):
+    return JSONResponse({'ok': False, 'msg': str(exc)})
 
 
 @app.exception_handler(store.ArchiveError)
@@ -217,6 +222,11 @@ def transcribe(audio: UploadFile = File(...), lang: str = Form('en')):
 
 # ==================== 语音合成 ====================
 
+def active_module(payload):
+    module = payload.get('module')
+    return module if module in routing.MODULES else 'word'
+
+
 @app.post('/api/tts')
 async def speak(payload: dict = Body(...)):
     """返回 base64 的 mp3 + 词级时间戳。
@@ -225,6 +235,8 @@ async def speak(payload: dict = Body(...)):
     句子都很短，base64 撑大 1/3 可以接受。
     """
     text = (payload.get('text') or '').strip()
+    if routing.resolve(active_module(payload))[0] == 'local':
+        return {'ok': False, 'device_only': True}
     rate = payload.get('rate') or tts.DEFAULT_RATE
     data, marks = await tts.synthesize(text, rate=rate)
     if data is None:
@@ -565,7 +577,7 @@ def parse_save(payload: dict = Body(...)):
 
 
 @app.post('/api/parse/review')
-def parse_review():
+def parse_review(payload: dict = Body(default=None)):
     """跨多条笔记找共性困难，对应终端版 review_parse_summaries()"""
     notes = store.recent_md('parse', 10)
     if len(notes) < 2:
@@ -575,7 +587,8 @@ def parse_review():
         {'role': 'system', 'content': review.REVIEW_PARSE_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'以下是我过去的 {len(notes)} 条长难句分析笔记：\n\n{joined}'},
     ]
-    return ndjson(engine.stream_answer(messages, module='archive', temperature=0.3))
+    module = 'archive' if (payload or {}).get('module') == 'archive' else 'parse'
+    return ndjson(engine.stream_answer(messages, module=module, temperature=0.3))
 
 
 # ==================== 英语答疑 ====================
@@ -621,7 +634,7 @@ def lookup(payload: dict = Body(...)):
     explanation, source = engine.answer([
         {'role': 'system', 'content': prompts.LOOKUP_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'所选：{word}\n上下文：{context}'}
-    ], module='word', temperature=0.2)
+    ], module=active_module(payload), temperature=0.2)
     if not explanation:
         return {'ok': False, 'msg': '暂时查不到释义，可重试或打开剑桥词典'}
     return {'ok': True, 'word': word, 'def': explanation, 'source': source}

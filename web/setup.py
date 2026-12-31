@@ -6,7 +6,7 @@ import ollama
 from fastapi import APIRouter, Depends
 
 from ollama_setup import MODEL_KEYWORD
-from web import credentials, models, runtime, store, stt
+from web import credentials, models, routing, runtime, store, stt
 
 router = APIRouter()
 local = ollama.Client(host='http://127.0.0.1:11434', timeout=120, trust_env=False)
@@ -43,6 +43,16 @@ def enable_voice():
 
 def detect():
     return models.discover()
+
+
+@router.post('/api/model/routing', dependencies=[Depends(runtime.require_local)])
+def save_routing(payload: dict):
+    try:
+        if routing.save(payload):
+            return {'ok': True}
+    except OSError:
+        return {'ok': False, 'msg': '模型策略保存失败，请检查目录权限。'}
+    return {'ok': False, 'msg': '策略或所选模型不可用，请重新检测。'}
 
 
 @router.post('/api/model/select', dependencies=[Depends(runtime.require_local)])
@@ -98,6 +108,7 @@ def environment():
         prefs = {}
     available = catalog or {}
     return {'stt': stt.status(), 'local_model': models.choose(available, prefs),
+            'routing': routing.read(), 'legacy_order': not routing.path().exists(), 'cloud_models': routing.cloud_options(),
             'models': list(available), 'preferences': prefs, 'cloud': credentials.providers()[1],
             'ollama': catalog is not None, 'model': MODEL_KEYWORD, 'pull': progress,
             'system': {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')}
