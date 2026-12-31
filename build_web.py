@@ -55,7 +55,8 @@ def build():
         '--clean', '--noconfirm',
         '--name', NAME,
         '--noconsole' if os.name == 'nt' else '--console',
-        '--hidden-import', 'pystray._darwin' if sys.platform == 'darwin' else 'pystray._win32',
+        '--hidden-import', 'webview.platforms.cocoa' if sys.platform == 'darwin' else 'webview.platforms.winforms',
+        '--collect-data', 'webview',
         '--icon', ICON,
         '--add-data', f'web/static{SEP}web/static',
         'run_web.py',
@@ -76,13 +77,6 @@ def build():
 
 # ---------- macOS 的 .app 壳 ----------
 
-# 安装版直接进入菜单栏，错误提示和日志由 web/desktop.py 负责。
-LAUNCHER = """#!/bin/sh
-DIR=$(cd "$(dirname "$0")/../Resources/SpeakNatural" && pwd) || exit 1
-exec "$DIR/SpeakNatural"
-"""
-
-
 def make_bundle(built):
     """在 dist/ 里生成一个可双击的 SpeakNatural.app（macOS）。
 
@@ -97,13 +91,13 @@ def make_bundle(built):
     macos.mkdir(parents=True)
     res.mkdir(parents=True)
 
-    launcher = macos / NAME
-    launcher.write_text(LAUNCHER)
-    launcher.chmod(0o755)
-
-    shutil.copytree(built, res / NAME)
+    # 真正的主程序放进 MacOS，系统才能从应用包读取名称、图标和麦克风用途。
+    shutil.copy2(built / NAME, macos / NAME)
+    # PyInstaller 在 .app 中固定从 Frameworks 加载，混合数据目录放 Resources 供签名校验。
+    shutil.copytree(built / '_internal', res / '_internal', symlinks=True)
+    (app / 'Contents' / 'Frameworks').symlink_to('Resources/_internal')
     shutil.copy2(ROOT / 'images' / 'icon.icns', res / 'icon.icns')
-    (res / NAME / NAME).chmod(0o755)
+    (macos / NAME).chmod(0o755)
 
     version = VERSION
     with open(app / 'Contents' / 'Info.plist', 'wb') as f:
@@ -118,14 +112,13 @@ def make_bundle(built):
             'CFBundleVersion': version,
             'LSMinimumSystemVersion': '11.0',
             'NSHighResolutionCapable': True,
-            'LSUIElement': True,
+            'NSMicrophoneUsageDescription': '启用语音输入后，用麦克风录制英语练习和追问。',
         }, f)
 
     # 临时签名（ad-hoc）。不是为了过公证 —— 没有开发者账号也做不到 ——
     # 而是完全没签名的包在新系统上更容易被判成"已损坏"，连"仍要打开"都给不出来。
-    r = subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(app)],
-                       capture_output=True, text=True)
-    print('已临时签名' if r.returncode == 0 else f'签名失败（不致命）: {r.stderr.strip()[:120]}')
+    subprocess.run(['codesign', '--force', '--deep', '--sign', '-', str(app)], check=True)
+    subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
 
     print(f'✅ 应用：{app}')
     return app
@@ -164,13 +157,16 @@ def windows_installer():
             source.extractall(out)
         (out / 'python313._pth').write_text('python313.zip\n.\npackages\nimport site\n', encoding='ascii')
         (out / 'SpeakNatural.install').write_text(VERSION, encoding='ascii')
-        subprocess.run(['uv', 'pip', 'install', '--target', str(out / 'packages'),
+        # proxy_tools 只发布源码，先构建纯 Python 通用轮子，其余依赖仍强制使用二进制包。
+        subprocess.run([sys.executable, '-m', 'pip', 'wheel', '--no-deps', '--wheel-dir',
+                        str(stage), 'proxy_tools==0.1.0'], check=True)
+        subprocess.run(['uv', 'pip', 'install', '--find-links', str(stage), '--target', str(out / 'packages'),
                         '--python-platform', 'x86_64-pc-windows-msvc', '--python-version', '3.13',
                         '--only-binary', ':all:', '-r', str(ROOT / 'requirements-web.txt')], check=True)
         for file in ('run_web.py', 'ollama_setup.py', 'review.py', 'save_path.py', 'images/icon.ico'):
             shutil.copy2(ROOT / file, out)
         shutil.copytree(ROOT / 'web', out / 'web',
-                        ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', '*.pyc', '.DS_Store'))
+                        ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', 'mac_menu.py', '*.pyc', '.DS_Store'))
         keys = ('GROQ_API_KEY', 'CEREBRAS_API_KEY', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_ACCOUNT_ID')
         (out / 'API_KEY.py').write_text(''.join(f"{k} = 'PLACEHOLDER-NO-CLOUD-KEY'\n" for k in keys),
                                         encoding='ascii')

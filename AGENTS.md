@@ -7,16 +7,15 @@
 
 ## 现在的状态
 
-- v2.1.1 按本轮授权修正 Mac 安装版启动。web/mac_menu.py 在主线程通过 AppKit 创建原生菜单栏，处理 Finder 再次打开事件并记录可见性，web/runtime.py 使用系统 open 打开浏览器。Windows 仍使用 pystray。Mac 已在隔离实例验证浏览器实际连接、图标可见、重开复用及退出。仅设置 BROWSER=true 的无界面检查不会验证这些行为。
-
-- v2.1.0 按本轮授权修改启动、打包和浏览器版。安装版保留默认浏览器，Mac 菜单栏与 Windows 托盘使用 web/desktop.py。猫头鹰菜单可打开页面、设置、检查更新、查看日志和退出。日志保存在 macOS ~/Library/Logs/SpeakNatural 或 Windows %LOCALAPPDATA%/SpeakNatural。源码启动保留终端，BROWSER=true 跳过托盘及自动开页用于自动检查。Mac 已验证实际启动及退出，Windows 已核对安装包，仍需真机验证。
+- v2.2.0 按本轮授权改为 pywebview 独立窗口。安装版由 web/desktop.py 在主线程管理窗口，本机服务在工作线程。关窗即退出，设置退出和更新也会关窗，重复启动通过受保护的 /api/activate 唤起原窗口。Mac 使用 WebKit，Windows 使用 WebView2，缺失时询问是否打开微软下载页。web/mac_menu.py 仅留作历史参考。源码 run_web.py 仍使用浏览器，BROWSER=true 用于无界面检查。日志位置为 macOS ~/Library/Logs/SpeakNatural 或 Windows %LOCALAPPDATA%/SpeakNatural。
+- 学习档案目录不变。独立窗口和外部浏览器的本地偏好、草稿互不共享，首次使用默认墨黑金。Mac 已测试原生关闭与端口释放、重复启动、服务退出、签名和录音接口可用性。未实际录音，Windows 安装包已解包检查，仍需 x64 和 ARM64 真机验证。
 
 - 发行构建在隔离的干净源码目录执行。Mac 使用占位 API_KEY.py 和 build_web.py --mac-installer，输出 Apple Silicon DMG。Windows 通过 build_web.py --windows-installer 调用 uv 和 NSIS，集成经校验的官方 Python 3.13 嵌入版和 x64 依赖。安装器名称与 web/updates.py 对应。端到端测试见 web/test_release.py 与 .github/check-package.cjs。
 
 - v2.0.0 按用户授权修改 run_web.py、build_web.py 和 web/。同一用户同一端口配置只启动一个进程，设置页可退出。版本与启动时间在页脚。设置可连接 Ollama、跳官网、确认下载 qwen3.5:4b。未配置密钥的发行版跳过占位云端。
 - web/updates.py 按程序内版本检查 GitHub 正式版，安装版启动自动检查，用户确认才下载。核对仓库、版本、系统、大小及 SHA-256 后交给系统安装器，源码版用 Git 更新。v1.3.8 旧更新器只认 ZIP，需手动安装一次，原学习数据目录沿用。
 
-- 柿子橙配奶油黄的歪头猫头鹰（3 号方案）用于页首、标签页、应用图标和托盘，矢量源为 web/static/logo.svg，主题可选跟随系统的原纸、松柏绿、雾霭蓝、午夜紫、墨黑金，默认墨黑金，选择记在本浏览器。
+- 柿子橙配奶油黄的歪头猫头鹰（3 号方案）用于页首、标签页、应用图标，矢量源为 web/static/logo.svg，主题可选跟随系统的原纸、松柏绿、雾霭蓝、午夜紫、墨黑金，默认墨黑金，选择记在当前窗口所属的网页存储中。
 
 - 每次模型回答附本次来源，悬停云端模型查看生成时的剩余额度和重置时长，未返回时明确提示。英语答疑历史保留来源快照。本机和没有可靠额度的服务只显示平台和模型。
 - 表达批改拿到完整双版本后自动保存，失败可重试。追问笔记复用 record_id。单轮保留分析原文，多轮按有效回答数和知识点调整总结详略，近期练习按正文高度展开。
@@ -103,11 +102,11 @@
 用户要的是能双击的东西，不是一个文件夹，CI 的 DMG 内也是它。
 
 **两个 .app 壳，别搞混**：`dist/SpeakNatural.app` 是 `build_web.py:make_bundle()`
-现生成的（Info.plist + 直接启动后台进程的脚本），CI 和本机出的包因此一致；
+现生成的（Info.plist + MacOS 主程序及 Frameworks 运行库链接），CI 和本机出的包因此一致；
 仓库根目录那个 `SpeakNaturalLauncher.app` 是你手工 osacompile 的 AppleScript applet，
 被 `*.app` gitignore 挡着进不了 CI，现在只有 `--app` 参数会往里写，留着备用。
 
-安装版不再打开终端。Mac 使用 LSUIElement 和菜单栏，Windows 快捷方式和安装后启动统一用 pythonw.exe。程序退出由本机服务和托盘联动，安装版启动失败弹窗提示日志路径。打包前按 requirements-web.txt 安装依赖，尤其是 pystray 和 Pillow。
+安装版直接打开独立窗口，不打开终端或托盘。Mac 的 Info.plist 必须保留麦克风用途说明。Windows 快捷方式和安装后启动统一用 pythonw.exe。打包前按 requirements-web.txt 安装依赖。无界面检查不能替代真实窗口的关闭测试。
 
 之前预见的几个坑，各自是这么处理的：
 
