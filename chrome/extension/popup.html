@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>SpeakNatural 双语阅读</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;width:332px;padding:19px;background:#141615;color:#faf6e9;font:14px/1.6 system-ui}
+header,section,footer{display:flex;align-items:center;gap:9px}
+header{border-bottom:1px solid #353733;padding-bottom:14px}
+img{width:37px;height:37px}strong{font:700 21px Georgia;letter-spacing:-.8px}
+small{margin-left:auto;color:#e9bf71;font-size:12px}
+p{color:#babbb4;font-size:12px;min-height:38px;margin:11px 0}
+section{margin-top:16px;padding:4px;gap:3px;border-radius:10px;background:#242724}
+button{cursor:pointer;color:inherit;border:0;background:transparent;font:inherit;border-radius:7px;padding:8px;flex:1}
+button:hover{background:#41433d}
+[aria-pressed=true]{background:#47453b;color:#ffdb91}
+#go{display:block;width:100%;font-weight:650;color:#191912;background:#e9bf71;padding:11px}
+#go:hover{background:#ffda91}
+button:disabled{cursor:default;opacity:.5}
+footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
+[hidden]{display:none!important}
+#info{font-size:12px;margin-top:12px;color:#d9ceaf;overflow-wrap:anywhere}
+</style>
+<header><img src="owl.png" alt=""><strong>SpeakNatural</strong><small>双语阅读</small></header>
+<section>
+<button id="follow" data-tip="使用桌面端英语答疑的模型策略">跟随答疑设置</button>
+<button id="local" data-tip="只用本机 Ollama 翻译">仅本地</button>
+</section>
+<p id="notice"></p>
+<button id="go" data-tip="只翻译当前标签页的英文正文，向下阅读时继续翻译">翻译当前网页 ↓</button>
+<footer hidden>
+<button id="toggle" data-tip="暂时隐藏或显示译文，保留本页缓存">只看原文</button>
+<button id="stop" data-tip="停止请求，移除译文并清空本页缓存">结束翻译</button>
+</footer>
+<div id="info" role="status"></div>
+<script src="popup.js"></script>
+</html>

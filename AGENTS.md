@@ -7,6 +7,8 @@
 
 ## 现在的状态
 
+- 本地试用的 Chrome 双语阅读扩展在 chrome/extension，独立于 v2.3.1 发行包。macOS 在仓库根目录运行 venv/bin/python -B chrome/register.py 注册当前用户的 Native Messaging 组件，再在 Chrome 加载该扩展目录。固定扩展公钥与 web/chrome_host.py 的来源限制配套，移动仓库后需重新注册。仅点击翻译时工作，跟随英语答疑策略或强制本地，复用源码模型和凭据，原文及译文只在当前页内存缓存。普通英文文章按视口分批翻译，未支持 PDF、表格、跨框架和 Windows 注册。验证用 venv/bin/python -B -m unittest web.test_chrome_host web.test_learning web.test_release。
+
 - 单词、长难句、表达批改的结果底部采用吸底操作行。右侧主题色按钮进入下一条，左侧轻量书签整理笔记，保存成功短暂提示下一步。答疑在对话上方沿用同一组按钮。
 
 - v2.3.1 默认智能、云端优先，首次下载与本地推荐统一为苹果芯片 qwen3.5:4b-mlx、Windows qwen3.5:4b。保留用户偏好。预计来源位于页脚版本号右侧，设置中提示向管理员索要 API Key。
