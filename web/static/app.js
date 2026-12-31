@@ -624,14 +624,83 @@ function setupMic(btn) {
   let on = false, raf = null, media = null, ctx = null, rec = null, chunks = [];
   let sr = null, live = '', base = '';
 
+  const recovery = document.createElement('div');
+  recovery.className = 'voice-recovery';
+  recovery.hidden = true;
+  recovery.innerHTML = `<span role="status"></span><audio controls preload="none"></audio>
+    <button type="button" class="pill acc" data-tip="将这段录音重新交给本机 Whisper，无需再录">重新转写</button>
+    <button type="button" class="pill" data-tip="清除临时录音，保留输入框中的文字">关闭</button>`;
+  cap.after(recovery);
+  const player = $('audio', recovery);
+  const [retry, discard] = $$('button', recovery);
+  let clip, draft, started, tick;
+  function clearClip() {
+    player.pause();
+    if (player.src) URL.revokeObjectURL(player.src);
+    player.removeAttribute('src');
+    clip = null;
+    draft = null;
+    recovery.hidden = true;
+  }
+  function failed(reason) {
+    if (live && target.value === base && draft == null) {
+      draft = target.value = joinSpeech(base, live);
+      target.dispatchEvent(new Event('input'));
+    }
+    $('span', recovery).textContent = reason + (draft ? ' 已保留粗略字幕。' : '');
+    retry.hidden = player.hidden = !clip;
+    if (clip && !player.src) player.src = URL.createObjectURL(clip);
+    recovery.hidden = false;
+  }
+  discard.onclick = () => { discard.blur(); clearClip(); };
+  retry.onclick = () => { retry.blur(); transcribe(); };
+
+  async function transcribe() {
+    player.pause();
+    recovery.hidden = true;
+    btn.disabled = true;
+    btn.classList.add('busy');
+    cap.classList.add('on', 'busy');
+    capTag.textContent = '转写中';
+    capText.textContent = live || '正在用本地模型识别…';
+    capHint.textContent = '';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    try {
+      const form = new FormData();
+      form.append('audio', clip, 'rec.' + (clip.type.includes('mp4') ? 'mp4' : clip.type.includes('ogg') ? 'ogg' : 'webm'));
+      form.append('lang', lang);
+      const response = await fetch('/api/transcribe', {method:'POST',body:form,signal:controller.signal});
+      const r = await response.json();
+      if (!r.ok || !r.text?.trim()) return failed(r.msg || '没有识别到文字，请回放检查录音。');
+      target.value = joinSpeech(target.value === draft ? base : target.value, r.text);
+      target.dispatchEvent(new Event('input'));
+      target.focus();
+      target.setSelectionRange(target.value.length, target.value.length);
+      clearClip();
+    } catch {
+      failed(controller.signal.aborted ? '转写超时，可以重试。' : '无法完成转写，请检查本机服务。');
+    } finally {
+      clearTimeout(timeout);
+      btn.classList.remove('busy');
+      btn.disabled = false;
+      cap.classList.remove('on', 'busy');
+    }
+  }
+
   async function start() {
     try {
+      btn.disabled = true;
       media = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
-      msg('拿不到麦克风权限，检查一下系统设置里的隐私权限');
+      btn.disabled = false;
+      failed('无法使用麦克风，请检查系统隐私权限。');
       return;
     }
     
+    btn.disabled = false;
+    clearClip();
+    live = '';
     on = true;
     field.classList.add('recording');
 
@@ -652,9 +721,19 @@ function setupMic(btn) {
 
     chunks = [];
     const mime = pickMime();
-    rec = new MediaRecorder(media, mime ? { mimeType: mime } : undefined);
-    rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
-    rec.start();
+    try {
+      rec = new MediaRecorder(media, mime ? { mimeType: mime } : undefined);
+      rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.start();
+    } catch {
+      on = false;
+      releaseMic();
+      return failed('此设备无法启动录音，请检查音频设备或更新浏览器组件。');
+    }
+    started = Date.now();
+    tick = setInterval(() => {
+      capHint.textContent = Math.floor((Date.now()-started)/1000) + ' 秒 · 再点麦克风结束并转写';
+    }, 1000);
 
     // 记住开录前已有的内容 —— 不清空，方便分几次说完
     base = target.value;
@@ -672,67 +751,44 @@ function setupMic(btn) {
     });
   }
 
+  function releaseMic() {
+    clearInterval(tick);
+    if (raf) cancelAnimationFrame(raf);
+    media?.getTracks().forEach(t => t.stop());
+    ctx?.close();
+    media = ctx = rec = raf = null;
+    chunks = [];
+    field.classList.remove('recording');
+    cap.classList.remove('on','busy');
+    draw(new Array(BARS).fill(0));
+  }
+
   async function stop() {
     on = false;
-    if (sr) { try { sr.stop(); } catch (e) { /* 已经停了 */ } sr = null; }
-    // 不马上收起字幕行 —— 它要接着显示"正在转写"的加载状态
-    // 先把 recorder 停干净拿到数据，再关音频流 —— 顺序反了会丢掉最后一段
-    const blob = await new Promise((done) => {
-      if (!rec || rec.state === 'inactive') return done(null);
-      rec.onstop = () => done(new Blob(chunks, { type: rec.mimeType || 'audio/webm' }));
-      rec.stop();
-    });
-
-    if (raf) { cancelAnimationFrame(raf); raf = null; }
-    if (media) { media.getTracks().forEach((t) => t.stop()); media = null; }
-    if (ctx) { ctx.close(); ctx = null; }
-    rec = null;
-    draw(new Array(BARS).fill(0));
-
-    if (!blob || blob.size < 1200) {       // 太短基本是误触
-      cap.classList.remove('on');
-      field.classList.remove('recording');
-      target.value = joinSpeech(base, live);   // 实时字幕里有东西就留着，别白说
-      msg(live ? '录音太短，先用实时字幕的结果' : '录到的太短了');
-      return;
-    }
-
-    // 转写要几秒，必须有明确的加载态：麦克风转圈 + 字幕行换成"正在转写"
-    btn.classList.add('busy');
     btn.disabled = true;
-    field.classList.remove('recording');
-    capTag.textContent = '转写中';
-    capText.textContent = live || '正在用本地模型识别…';
-    capHint.textContent = '';
-    cap.classList.add('busy');
+    clearInterval(tick);
+    if (sr) { try { sr.stop(); } catch {} sr = null; }
+    // 等待最后一个音频块落入缓冲区，再释放麦克风。
     try {
-      const form = new FormData();
-      form.append('audio', blob, 'rec' + (blob.type.includes('mp4') ? '.mp4' : '.webm'));
-      form.append('lang', lang);
-      const r = await (await fetch('/api/transcribe', { method: 'POST', body: form })).json();
-      if (r.ok) {
-        // 追加到开录前的内容后面，并让用户先改再提交 —— 识别总有错，
-        // 跟终端版 edit_text() 一个道理
-        target.value = joinSpeech(base, r.text);
-        target.focus();
-        target.setSelectionRange(target.value.length, target.value.length);
-      } else if (live) {
-        // whisper 失败但实时字幕有内容，就留着它 —— 比清空让用户重说一遍好
-        target.value = joinSpeech(base, live);
-        target.focus();
-        msg('本地识别失败，先用实时字幕的结果，可以改');
-      } else {
-        msg(r.msg || '转写失败');
-      }
-    } catch (err) {
-      if (live) { target.value = joinSpeech(base, live); msg('转写请求失败，先用实时字幕的结果'); }
-      else msg('转写请求失败：' + err.message);
+      const recorder = rec;
+      await new Promise((done, reject) => {
+        if (recorder.state === 'inactive') return done();
+        const timer = setTimeout(reject, 5000);
+        recorder.onstop = () => { clearTimeout(timer); done(); };
+        recorder.stop();
+      });
+      clip = new Blob(chunks, {type:recorder.mimeType || 'audio/webm'});
+    } catch {
+      clip = null;
     } finally {
-      target.dispatchEvent(new Event('input'));
-      btn.classList.remove('busy');
+      releaseMic();
       btn.disabled = false;
-      cap.classList.remove('on', 'busy');
     }
+    if (!clip?.size) {
+      clip = null;
+      return failed('没有收到音频，请重新录制。');
+    }
+    return transcribe();
   }
 
   btn.addEventListener('click', () => {

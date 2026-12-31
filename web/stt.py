@@ -181,6 +181,8 @@ def transcribe(path, language='en'):
         # 不要把原始异常和临时文件路径吐给用户。最常见的失败就是音频解不开
         # （录了 0 秒、浏览器给的格式坏了），说人话即可；细节留在服务端日志里。
         print(f'[stt] 转写失败: {type(e).__name__}: {e}')
+        if isinstance(e, TypeError) and 'metadata_errors' in str(e):
+            return '', '音频解码组件不兼容，请更新安装包或按项目依赖重新安装 PyAV。'
         name = type(e).__name__
         if 'InvalidData' in name or 'Error' in name and 'ffmpeg' in str(e).lower():
             return '', '这段录音读不出来，可能太短或没录上，再试一次'

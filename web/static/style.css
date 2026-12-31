@@ -1114,3 +1114,13 @@ button[aria-busy=true] { color: var(--accent); }
 #module-routes summary span { float:right; color:var(--text-3); font-weight:400; }
 #module-routes .model-line { margin:10px 0 0; }
 #system-panel #route-help, #system-panel #route-status { margin:8px 0; font-size:13px; }
+
+/* 转写失败时在原输入框附近保留回放与重试入口。 */
+.voice-recovery:not([hidden]) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+  margin:10px 0; padding:12px; background:var(--surface); border-radius:12px;
+}
+.voice-recovery span { flex-basis:100%; color:var(--accent); font-size:13px; }
+.voice-recovery audio { flex:1 1 190px; min-width:0; max-width:100%; height:34px; }
+.voice-recovery [hidden] { display:none; }
+.live-cap.on { flex-wrap:wrap; }
