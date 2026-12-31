@@ -8,6 +8,16 @@
   const paragraph = 'p,h1,h2,h3,h4,h5,h6,blockquote,figcaption,dd,dt,summary,button,a,th,td,caption';
   const mine = new WeakSet();
   let session;
+  // 目录锚点不改变文章，散列路由切换则停止处理，避免跨页发送。
+  function samePage(s) {
+    if (s.url === location.href) return true;
+    const u = new URL(s.url);
+    if (u.origin !== location.origin || u.pathname !== location.pathname || u.search !== location.search) return false;
+    try {
+      const anchor = hash => !hash || document.getElementById(decodeURIComponent(hash.slice(1)));
+      return !!(anchor(location.hash) && anchor(u.hash));
+    } catch { return false; }
+  }
   function element() {
     const node = document.createElement('span');
     mine.add(node);
@@ -25,18 +35,39 @@
     }
     return text.replace(/\s+/g,' ').trim();
   }
-  // 保留段落内链接和强调的完整语义，独立导航链接则按项翻译。
+  // 先确定整句的归属。含行内链接的短句只翻译一次，导航中的独立链接仍逐个处理。
+  const nested = 'div,p,li,h1,h2,h3,h4,h5,h6,table,form,textarea,pre,video,[contenteditable],ul,ol,section,article,nav,header,footer';
+  function sentenceBox(node) {
+    return node && !node.querySelector(nested) &&
+      [...node.childNodes].some(n => n.nodeType === 3 && /[a-z]/i.test(n.data));
+  }
+  function linkGroup(node) {
+    return node.matches('p,li,div,small,span') && node.closest('nav,footer,[role=navigation]') &&
+      node.querySelectorAll('a').length > 1;
+  }
   function candidate(s,node) {
     if (mine.has(node) || !node.matches(blocks) || node.closest(excluded)) return false;
+    if (node.matches('div,li') && node.querySelector(nested)) return false;
     if (s.scope === 'article' && (node.closest(bodyOnly) || (s.hasMain && !node.closest('main,article,[role=main]')))) return false;
-    if (node.matches('a,span,small,time,label') && node.parentElement?.closest(paragraph)) return false;
-    if (node.matches('span,small,time,label') && node.parentElement?.closest('span,small,time,label')) return false;
-    if (node.matches('div,li') && node.querySelector(blocks)) return false;
-    if (node.matches('span,small,time,label') && node.querySelector('a,button')) return false;
-    return !node.querySelector('p,li,h1,h2,h3,h4,h5,h6,table,form,textarea,pre,video,[contenteditable]');
+    const parent = node.parentElement;
+    const owner = parent?.closest(paragraph);
+    if (owner && !owner.querySelector(nested) && !linkGroup(owner)) return false;
+    if (linkGroup(node)) return false;
+    if (node.matches('div,li')) {
+      return sentenceBox(node) || !node.querySelector('a,button,span,small,time,label');
+    }
+    if (node.matches('a,button,span,small,time,label')) {
+      const box = parent?.closest('div,li');
+      if (sentenceBox(box) && !linkGroup(box)) return false;
+      if (node.matches('span,small,time,label')) {
+        const wrapper = parent?.closest('span,small,time,label');
+        if ((wrapper && !wrapper.querySelector('a,button')) || node.querySelector('a,button')) return false;
+      }
+    }
+    return !node.querySelector(nested);
   }
   function track(s,root) {
-    if (root.nodeType !== 1 || mine.has(root) || root.closest(excluded)) return;
+    if (root.nodeType !== 1 || mine.has(root) || !root.isConnected || root.closest(excluded)) return;
     if (candidate(s,root)) s.viewport.observe(root);
     for (const node of root.querySelectorAll(blocks)) if (candidate(s,node)) s.viewport.observe(node);
   }
@@ -47,24 +78,34 @@
       item.host.remove();
       s.rendered.delete(node);
     }
+    s.fragments.delete(node);
     s.visible.delete(node);
     s.viewport.unobserve(node);
   }
   function watch(s) {
     s.visible = new Set();
+    s.fragments = new WeakMap();
     s.hasMain = !!document.querySelector('main,article,[role=main]');
     s.viewport = new IntersectionObserver(entries => {
+      if (session !== s) return;
       for (const e of entries) {
-        if (e.isIntersecting) s.visible.add(e.target);
+        if (e.isIntersecting && e.target.isConnected) s.visible.add(e.target);
         else s.visible.delete(e.target);
       }
       schedule();
     },{rootMargin:'120px 0px 420px'});
     track(s,document.body);
     s.observer = new MutationObserver(records => {
-      if (location.href !== s.url) return end();
+      if (!samePage(s)) return end();
       const dirty = new Set();
       for (const r of records) {
+        if (r.type === 'attributes') {
+          if (mine.has(r.target)) continue;
+          if (r.target.closest(excluded)) {
+            remove(s,r.target);
+            for (const n of r.target.querySelectorAll(blocks)) remove(s,n);
+          } else track(s,r.target);
+        }
         if (r.type === 'childList') {
           if ([...r.addedNodes,...r.removedNodes].every(n=>mine.has(n))) continue;
           for (const root of r.removedNodes) {
@@ -75,7 +116,11 @@
           for (const root of r.addedNodes) track(s,root);
         }
         const el = r.target.nodeType === 1 ? r.target : r.target.parentElement;
-        if (el) dirty.add(el.closest(paragraph) || el.closest(blocks));
+        if (el) {
+          const box = el.closest('div,li');
+          dirty.add(el.closest(paragraph) || el.closest(blocks));
+          if (box && (s.rendered.has(box) || sentenceBox(box))) dirty.add(box);
+        }
       }
       for (const node of dirty) {
         if (!node) continue;
@@ -84,9 +129,10 @@
       }
       if (dirty.size) schedule();
     });
-    s.observer.observe(document.body,{childList:true,subtree:true,characterData:true});
+    s.observer.observe(document.body,{childList:true,subtree:true,characterData:true,
+      attributeFilter:['hidden','aria-hidden','translate','contenteditable']});
   }
-  function draw(node, text, result) {
+  function draw(node, result) {
     const host = element();
     const style = getComputedStyle(node);
     const label = document.createElement('span');
@@ -266,7 +312,7 @@
     s.cache.clear();
   }
   function toggle(s, resume = false) {
-    if (location.href !== s.url) return end();
+    if (!samePage(s)) return end();
     s.paused = !(resume || s.error || s.paused);
     s.error = '';
     // 暂停时不再提交新批次，保留本页授权和已发出的响应。
@@ -280,10 +326,25 @@
     s.timer = setTimeout(() => {
       s.timer = null;
       if (session === s && !s.paused && !document.hidden) scan(s);
-    },120);
+    },35);
+  }
+  // 以句末或词间空格为界切分超长段。多批返回后合并为同一段译文。
+  function splitText(text) {
+    const parts = [];
+    while (text.length > 4500) {
+      const head = text.slice(0,4000);
+      let cut = Math.max(head.lastIndexOf('. '),head.lastIndexOf('? '),head.lastIndexOf('! '));
+      if (cut < 2000) cut = head.lastIndexOf(' ');
+      if (cut < 2000) cut = 3999;
+      if (/[\uD800-\uDBFF]/.test(text[cut])) cut--;
+      parts.push(text.slice(0,cut+1).trim());
+      text = text.slice(cut+1).trim();
+    }
+    if (text) parts.push(text);
+    return parts;
   }
   function scan(s) {
-    if (location.href !== s.url) return end();
+    if (!samePage(s)) return end();
     const texts = [], candidates = [];
     for (const node of s.visible) {
       if (!node.isConnected || s.rendered.has(node) || !candidate(s,node) ||
@@ -291,18 +352,35 @@
       const r = node.getBoundingClientRect();
       if (!r.width || !r.height || r.top > innerHeight+420 || r.bottom < -120) continue;
       const text = original(node);
-      if (text.length > 4500 || !/[A-Za-z]{2,}/.test(text) ||
+      if (!/[A-Za-z]{2,}/.test(text) ||
           (text.match(/[A-Za-z]/g)||[]).length < Math.max(2,text.length*.28)) continue;
-      candidates.push({node,text,off:r.top >= innerHeight || r.bottom <= 0});
+      const off = r.top >= innerHeight || r.bottom <= 0;
+      candidates.push({node,text,priority: (off ? 4 : 0) + (node.closest('nav,header,footer,aside') ? 2 : 0) + (text.length < 32 ? 1 : 0)});
     }
     let size = 0;
-    for (const {node,text} of candidates.sort((a,b)=>a.off-b.off)) {
-      if (s.cache.has(text)) draw(node,text,s.cache.get(text));
-      else if (texts.length < 4 && !texts.includes(text) && size+text.length <= 4500) {
-        texts.push(text);
-        size += text.length;
+    const ready = [];
+    for (const {node,text} of candidates.sort((a,b)=>a.priority-b.priority)) {
+      let entry = s.fragments.get(node);
+      if (!entry || entry.text !== text) {
+        entry = {text,parts:splitText(text),results:[]};
+        if (entry.parts.length > 1) s.fragments.set(node,entry);
+      }
+      const {parts,results:cached} = entry;
+      // 超长段落的已完成分片独立保留到合并，避免因全页缓存淘汰而重复请求。
+      parts.forEach((part,i)=>{ cached[i] ??= s.cache.get(part); });
+      if (cached.every(Boolean)) {
+        s.fragments.delete(node);
+        ready.push({node,result:{value:cached.map(c=>c.value).join(' '),source:cached[0].source}});
+        continue;
+      }
+      for (const [i,part] of parts.entries()) {
+        if (texts.length >= 4) break;
+        if (cached[i] || texts.includes(part) || size+part.length > 4500) continue;
+        texts.push(part);
+        size += part.length;
       }
     }
+    for (const {node,result} of ready) draw(node,result);
     if (!texts.length) return report(s);
     s.busy = true;
     report(s);
@@ -310,7 +388,7 @@
       const port = s.port = chrome.runtime.connect({name:'reader'});
       port.onDisconnect.addListener(() => {
         void chrome.runtime.lastError;
-        if (s.port !== port) return;
+        if (session !== s || s.port !== port) return;
         s.port = null;
         if (s.busy) {
           s.busy = false;
@@ -337,7 +415,18 @@
     s.port.postMessage({texts,mode:s.mode,cloudBlocked:!!s.cloudBlocked});
   }
   function start(mode,scope) {
-    if (session?.mode === mode && session.scope === scope && session.url === location.href) return toggle(session,true);
+    if (session?.mode === mode && samePage(session)) {
+      if (session.scope !== scope) {
+        // 切换阅读范围保留授权、已发送请求和结果缓存。
+        const s = session;
+        s.viewport.disconnect();
+        s.observer.disconnect();
+        for (const node of s.rendered.keys()) remove(s,node);
+        s.scope = scope;
+        watch(s);
+      }
+      return toggle(session,true);
+    }
     const cloudBlocked = session?.cloudBlocked;
     end();
     const s = session = {mode,scope,cloudBlocked,url:location.href,rendered:new Map(),cache:new Map(),events:new AbortController()};

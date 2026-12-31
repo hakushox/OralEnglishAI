@@ -7,11 +7,13 @@
 
 ## 现在的状态
 
+- Windows AMD64 用户确认 v2.3.2 升级后语音转写正常。Chrome 0.3.0 的仅云端受桌面端答疑仅本地限制，云端失败不回退。正文含行内链接时按完整句处理，导航与页脚内的并列链接单独翻译，超长段按句或词分批后合并。切换翻译范围保留当前连接与缓存。浏览器回归测试见 chrome/test_reader.py，需要 Playwright 和 Chrome。
+
 - web/cloud_service.py 提供会话级客户端来源，扩展同一连接按平台复用授权。拒绝后本页暂停云端，按原策略决定能否回退本地，拒绝不得绕回源码密钥。仅本地不访问钥匙串。统一托管服务尚未部署，不在扩展内放密钥。扩展更新后需在 Chrome 重新加载，再刷新网页。
 
 - v2.3.2 锁定 PyAV 18.0.0，兼容 faster-whisper 1.2.1。构建及 Windows 安装后使用 .github/check-audio.py 解码 WebM/Opus 样本，无需下载模型。转写失败在当前输入框旁回放、重试，临时录音在成功、清除或新录音时释放。
 
-- 本地试用的 Chrome 双语阅读扩展在 chrome/extension，独立于 v2.3.1 发行包。macOS 在仓库根目录运行 venv/bin/python -B chrome/register.py 注册当前用户的 Native Messaging 组件，再在 Chrome 加载该扩展目录。固定扩展公钥与 web/chrome_host.py 的来源限制配套，移动仓库后需重新注册。仅点击翻译时工作，跟随英语答疑策略或强制本地，复用源码模型和凭据，原文及译文只在当前页内存缓存。扩展 0.2.0 默认全页翻译，支持导航、页脚、按钮和普通表格，可切换仅正文。按视口及 DOM 变化增量处理，缓存最多 500 项，浮窗拖动后贴边。未支持 PDF、跨框架和 Windows 注册。验证用 venv/bin/python -B -m unittest web.test_chrome_host web.test_learning web.test_release。
+- 本地试用的 Chrome 双语阅读扩展在 chrome/extension，独立于 v2.3.1 发行包。macOS 在仓库根目录运行 venv/bin/python -B chrome/register.py 注册当前用户的 Native Messaging 组件，再在 Chrome 加载该扩展目录。固定扩展公钥与 web/chrome_host.py 的来源限制配套，移动仓库后需重新注册。仅点击翻译时工作，跟随英语答疑策略、仅本地或仅云端，复用源码模型和凭据，原文及译文只在当前页内存缓存。扩展 0.3.0 默认全页翻译，支持导航、页脚、按钮和普通表格，可切换仅正文。按视口及 DOM 变化增量处理，缓存最多 500 项，浮窗拖动后贴边。未支持 PDF、跨框架和 Windows 注册。验证用 venv/bin/python -B -m unittest web.test_chrome_host web.test_learning web.test_release。
 
 - 单词、长难句、表达批改的结果底部采用吸底操作行。右侧主题色按钮进入下一条，左侧轻量书签整理笔记，保存成功短暂提示下一步。答疑在对话上方沿用同一组按钮。
 
