@@ -39,7 +39,7 @@ async function readStream(url, body, onChunk, signal) {
 // 保留来源原文供悬停核对，短名只省去厂商路径和本地量化后缀。
 function sourceText(source) {
   return (source || '').replace(/^本地 \/ /, 'Ollama / ').replace(/^cloudflare \/ /, 'CF / ').replace(/^groq \/ /, 'Groq / ')
-    .replace(/ \/ (?:[^/ ]+\/)+/, ' · ').replace(' / ', ' · ').replace(/-mlx$/, '');
+    .replace(/ \/ (?:[^/ ]+\/)+/, ' · ').replace(' / ', ' · ');
 }
 
 // 历史对话也使用生成时的额度，避免用当前余额覆盖旧记录。

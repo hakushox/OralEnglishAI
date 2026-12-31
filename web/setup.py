@@ -2,12 +2,11 @@
 import sys
 import threading
 
-import httpx
 import ollama
 from fastapi import APIRouter, Depends
 
 from ollama_setup import MODEL_KEYWORD
-from web import engine, runtime, stt
+from web import credentials, models, runtime, store, stt
 
 router = APIRouter()
 local = ollama.Client(host='http://127.0.0.1:11434', timeout=120, trust_env=False)
@@ -43,15 +42,24 @@ def enable_voice():
 
 
 def detect():
+    return models.discover()
+
+
+@router.post('/api/model/select', dependencies=[Depends(runtime.require_local)])
+def select_model(payload: dict):
     try:
-        response = httpx.get('http://127.0.0.1:11434/api/tags', timeout=2, trust_env=False)
-        response.raise_for_status()
-        names = [m.get('name') for m in response.json()['models']]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        engine.set_local_model(None)
-        return False
-    engine.set_local_model(MODEL_KEYWORD if MODEL_KEYWORD in names else None)
-    return True
+        if models.save(payload.get('module'), payload.get('name'), detect() or {}):
+            return {'ok': True}
+    except store.ArchiveError:
+        return {'ok': False, 'msg': '模型设置无法读取，请检查 local-models.json 及备份。'}
+    except OSError:
+        return {'ok': False, 'msg': '无法写入模型偏好，请检查目录权限。'}
+    return {'ok': False, 'msg': '模型已不可用，请重新检测。'}
+
+
+@router.post('/api/cloud/credentials', dependencies=[Depends(runtime.require_local)])
+def cloud_credentials(payload: dict):
+    return credentials.change(payload)
 
 
 def pull():
@@ -61,7 +69,7 @@ def pull():
             total = row.get('total')
             percent = f" {int(100 * (row.get('completed') or 0) / total)}%" if total else ''
             progress = {'phase': 'pulling', 'message': '正在安装本地模型' + percent}
-        if not detect() or not engine.get_local_model():
+        if MODEL_KEYWORD not in (detect() or {}):
             raise RuntimeError()
         progress = {'phase': 'ready', 'message': '本地模型已就绪'}
     except Exception:
@@ -73,16 +81,23 @@ def pull():
 @router.post('/api/model/install', dependencies=[Depends(runtime.require_local)])
 def install_model():
     global progress
-    if not detect():
+    catalog = detect()
+    if catalog is None:
         return {'ok': False, 'msg': '请先安装并打开 Ollama，再点击重新检测。'}
-    if not engine.get_local_model() and pulling.acquire(blocking=False):
+    if not catalog and pulling.acquire(blocking=False):
         progress = {'phase': 'pulling', 'message': '正在连接模型仓库…'}
         threading.Thread(target=pull, daemon=True).start()
     return {'ok': True}
 
 
 def environment():
-    running = detect() if not pulling.locked() else True
-    return {'stt': stt.status(), 'local_model': engine.get_local_model() if running else None,
-            'ollama': running, 'model': MODEL_KEYWORD, 'pull': progress,
+    catalog = detect()
+    try:
+        prefs = models.preferences()
+    except store.ArchiveError:
+        prefs = {}
+    available = catalog or {}
+    return {'stt': stt.status(), 'local_model': models.choose(available, prefs),
+            'models': list(available), 'preferences': prefs, 'cloud': credentials.providers()[1],
+            'ollama': catalog is not None, 'model': MODEL_KEYWORD, 'pull': progress,
             'system': {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')}

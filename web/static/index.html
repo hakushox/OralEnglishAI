@@ -41,12 +41,38 @@
       <button class="pill" id="system-close" data-tip="返回当前学习页面">关闭</button></div>
     <section>
       <strong>本地英语模型</strong>
-      <p id="model-state">正在检测 Ollama…</p>
+      <p id="model-state" role="status">正在检测 Ollama…</p>
+      <div id="model-picker" hidden>
+        <label class="model-line">默认模型<select data-module="default"></select></label>
+        <details>
+          <summary>按模块选择模型</summary>
+          <p>仅在使用本地模型时生效。指定模型不可用时，暂时跟随默认选择。</p>
+          <label class="model-line">单词<select data-module="word"></select></label>
+          <label class="model-line">英语答疑<select data-module="chat"></select></label>
+          <label class="model-line">表达批改<select data-module="practice"></select></label>
+          <label class="model-line">长难句<select data-module="parse"></select></label>
+          <label class="model-line">档案分析<select data-module="archive"></select></label>
+        </details>
+      </div>
       <div class="row">
         <a id="ollama-link" class="pill" target="_blank" rel="noopener noreferrer" href="https://ollama.com/download">安装 Ollama ↗</a>
         <button class="pill acc" id="model-install" data-tip="通过本机 Ollama 下载并安装英语模型" hidden>下载模型</button>
         <button class="pill" id="model-refresh" data-tip="安装并启动 Ollama 后，重新检测模型">重新检测</button>
       </div>
+    </section>
+    <section>
+      <details id="cloud-settings">
+        <summary>云端模型 · 可选</summary>
+        <p>保存后默认优先将学习内容发送至所配平台，云端失败时使用本地模型。表达批改可选本地优先，失败时仍会尝试云端。</p>
+        <label class="model-line">平台<select id="cloud-name"><option value="groq">Groq</option><option value="cloudflare">Cloudflare</option></select></label>
+        <p id="cloud-status" role="status"></p>
+        <label class="model-line" id="cloud-account-row" hidden>账户 ID<input id="cloud-account" spellcheck="false" autocomplete="off" placeholder="32 位账户 ID"></label>
+        <label class="model-line">API 密钥<input type="password" id="cloud-key" autocomplete="new-password" spellcheck="false" placeholder="粘贴新密钥"></label>
+        <div class="row">
+          <button id="cloud-save" class="pill acc" data-tip="保存到系统钥匙串或凭据管理器，替换此平台的旧密钥">保存密钥</button>
+          <button id="cloud-remove" class="pill" data-tip="删除此平台保存在系统中的密钥" hidden>移除密钥</button>
+        </div>
+      </details>
     </section>
     <section>
       <strong>语音输入 · 可选</strong>

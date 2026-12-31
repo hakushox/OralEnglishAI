@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_voice_requires_consent(self):
         with patch.object(stt, 'warm') as warm, patch.object(stt, 'get_model') as load, \
-                patch('web.setup.detect', return_value=False):
+                patch('web.setup.detect', return_value=None), patch('web.setup.credentials.providers', return_value=([], {})):
             self.assertEqual('idle', self.client.get('/api/env').json()['stt']['phase'])
             self.assertFalse(self.client.post('/api/transcribe', files={'audio': ('a.webm', b'ab')}).json()['ok'])
             for endpoint in ('voice/enable', 'exit', 'model/install', 'update/install'):
@@ -134,6 +134,81 @@ class ReleaseTests(unittest.TestCase):
             launch.assert_not_called()
             self.assertIsNone(runtime.activate)
             self.assertTrue(stopped.is_set())
+
+    def test_local_model_discovery(self):
+        from web import models
+        rows = [{'name': n} for n in ('qwen3.5:4b', 'qwen3.5:4b-mlx', 'my-vector', 'custom', 'remote:cloud')]
+        tags = Mock()
+        tags.json.return_value = {'models': rows}
+        def caps(name, digest):
+            return ('embedding',) if name == 'my-vector' else ('completion',)
+        with patch.object(models.httpx, 'get', return_value=tags), patch.object(models, 'capabilities', caps), \
+                patch.object(models.platform, 'machine', return_value='arm64'), \
+                patch.object(models.platform, 'system', return_value='Darwin') as system:
+            self.assertEqual(list(models.discover()), ['qwen3.5:4b-mlx', 'qwen3.5:4b', 'custom'])
+            system.return_value = 'Windows'
+            self.assertEqual(next(iter(models.discover())), 'qwen3.5:4b')
+
+    def test_model_preferences(self):
+        from web import models
+        catalog = {'a': (), 'b': (), 'c': ()}
+        with patch.object(runtime, 'SAVE_DIR', self.folder), patch('web.setup.detect', return_value=catalog):
+            def save(module, name):
+                return self.client.post('/api/model/select', headers=self.headers,
+                                        json={'module': module, 'name': name}).json()['ok']
+            self.assertTrue(save('default', 'b'))
+            self.assertTrue(save('practice', 'c'))
+            self.assertFalse(save('practice', 'missing'))
+            self.assertFalse(save('unknown', 'a'))
+            prefs = models.preferences()
+            self.assertEqual(models.choose(catalog, prefs, 'practice'), 'c')
+            self.assertEqual(models.choose(catalog, prefs, 'chat'), 'b')
+            self.assertEqual(models.choose({'a': (), 'b': ()}, prefs, 'practice'), 'b')
+            self.assertTrue(save('practice', ''))
+            self.assertEqual(models.choose(catalog, models.preferences(), 'practice'), 'b')
+
+    def test_credentials_never_echoed(self):
+        from web import credentials
+        values = {}
+        vault = Mock()
+        vault.get_password.side_effect = lambda service, name: values.get(name)
+        vault.set_password.side_effect = lambda service, name, raw: values.update({name: raw})
+        vault.delete_password.side_effect = lambda service, name: values.pop(name)
+        with patch.object(credentials, 'vault', return_value=vault), patch('web.setup.detect', return_value={}), \
+                patch.object(runtime, 'SAVE_DIR', self.folder):
+            for name in credentials.NAMES:
+                payload = {'provider': name, 'key': 'example-only-not-a-key', 'account': 'a' * 32}
+                url = '/api/cloud/credentials'
+                self.assertEqual(self.client.post(url, json=payload).status_code, 403)
+                result = self.client.post(url, headers=self.headers, json=payload)
+                self.assertTrue(result.json()['ok'])
+                env = self.client.get('/api/env')
+                self.assertEqual(env.json()['cloud'][name], 'saved')
+                self.assertNotIn(payload['key'], env.text + result.text)
+                self.assertNotIn(payload['account'], env.text + result.text)
+                self.assertTrue(self.client.post(url, headers=self.headers,
+                                json={'provider': name, 'remove': True}).json()['ok'])
+                self.assertNotIn(name, values)
+            vault.set_password.side_effect = RuntimeError()
+            self.assertFalse(self.client.post(url, headers=self.headers, json=payload).json()['ok'])
+            self.assertFalse(list(self.folder.iterdir()))
+
+    def test_correction_diagnostics(self):
+        from web import engine, models
+        with patch.object(engine, '_combos', return_value=[]), patch.object(models, 'discover') as discover, \
+                patch.object(runtime, 'SAVE_DIR', self.folder), patch.object(engine.local, 'chat') as chat:
+            def error():
+                return list(engine.stream_correction('She like dogs.'))[-1]['error']
+            discover.return_value = None
+            self.assertIn('无法连接', error())
+            discover.return_value = {}
+            self.assertIn('未检测到', error())
+            discover.return_value = {'plain': ('completion',)}
+            chat.return_value = [{'message': {'content': '{"minimal":"hello"}'}}]
+            self.assertIn('未按格式', error())
+            self.assertNotIn('think', chat.call_args.kwargs)
+            chat.side_effect = RuntimeError('不应该回显')
+            self.assertIn('调用失败', error())
 
     def test_stable_release_only(self):
         self.assertIsNone(updates.select_release({'tag_name': 'v1.3.8'}, 'win32'))

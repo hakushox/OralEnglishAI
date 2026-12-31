@@ -26,3 +26,5 @@ rich==15.0.0
 
 # 安装版使用系统网页引擎
 pywebview==6.2.1
+# 安装版仅使用 macOS 钥匙串和 Windows 凭据管理器
+keyring==25.7.0

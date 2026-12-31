@@ -1042,6 +1042,12 @@ button[aria-busy=true] { color: var(--accent); }
 #system-panel h2 { margin:0 auto 0 0; font-size:21px; }
 #system-panel section { margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
 #system-panel p { color:var(--text-3); font-size:14px; line-height:1.6; }
+#system-panel summary { cursor:pointer; font-weight:600; }
+#model-picker details { margin:10px 0 14px; color:var(--text-2); font-size:14px; }
+.model-line { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; gap:8px;
+  font-size:14px; margin:10px 0; }
+.model-line select, .model-line input { width:100%; min-width:0; padding:8px 10px; border-radius:8px;
+  color:var(--text); background:var(--bg); border:1px solid var(--border); font:inherit; }
 #system-panel a { text-decoration:none; }
 #system-panel [hidden], #restart-note[hidden] { display:none; }
 #restart-note { padding:14px; background:var(--accent-bg); color:var(--accent); }

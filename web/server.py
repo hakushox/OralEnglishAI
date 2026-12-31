@@ -112,7 +112,7 @@ def _start(payload, topic, messages):
         if full:
             messages.append({'role': 'assistant', 'content': full})
 
-    return ndjson(engine.stream_answer(messages.copy(), temperature=0.3), remember)
+    return ndjson(engine.stream_answer(messages.copy(), module=topic, temperature=0.3), remember)
 
 
 @app.post('/api/word/followup')
@@ -131,7 +131,7 @@ def followup(request: Request, payload: dict = Body(...)):
             thread.extend([{'role': 'user', 'content': question},
                            {'role': 'assistant', 'content': full}])
 
-    return ndjson(engine.stream_answer(messages, temperature=0.3), remember)
+    return ndjson(engine.stream_answer(messages, module=topic, temperature=0.3), remember)
 
 
 @app.post('/api/practice/why')
@@ -175,7 +175,7 @@ def save_note(payload: dict = Body(...)):
     if len(answers) > 1:
         note, source = engine.answer(
             _why_thread + [{'role': 'user', 'content': prompts.practice_note_prompt(len(answers))}],
-            temperature=0.2)
+            module='practice', temperature=0.2)
         if not note:
             return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
@@ -273,7 +273,7 @@ def analyze_patterns():
         {'role': 'system', 'content': review.REVIEW_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'以下是用户最近{len(drafts)}句英语练习原句，请按要求分析:\n\n{numbered}'},
     ]
-    return ndjson(engine.stream_answer(messages, temperature=0.3))
+    return ndjson(engine.stream_answer(messages, module='archive', temperature=0.3))
 
 
 # ==================== 单词 ====================
@@ -386,7 +386,7 @@ def quiz_start(payload: dict = Body(...)):
     data, source = engine.answer([
         {'role': 'system', 'content': review.QUESTION_GEN_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"单词：{entry['word']}\n用法：{entry.get('usage', '')}"},
-    ], temperature=0.6, structured=True)
+    ], module='word', temperature=0.6, structured=True)
     questions = (data or {}).get('questions') or []
     if not questions:
         return {'ok': False, 'msg': '出题失败了，再试一次'}
@@ -410,7 +410,7 @@ def quiz_answer(payload: dict = Body(...)):
         {'role': 'user', 'content': f"题目：{q.get('question')}\n"
                                     f"参考答案要点：{q.get('answer_hint')}\n"
                                     f"用户回答：{answer}"},
-    ], temperature=0.1, structured=True)
+    ], module='word', temperature=0.1, structured=True)
     # 批改抽风时不判死 —— 让用户重答，而不是卡住整个流程（跟终端版一致）
     grade = data if data and 'result' in data else {
         'result': 'retry', 'feedback': '批改暂时失败，再提交一次'}
@@ -474,7 +474,7 @@ def quiz_finish():
     data, source = engine.answer([
         {'role': 'system', 'content': review.PRACTICE_CONCLUSION_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"以下是用户练习单词\"{_quiz['word']}\"的完整测验记录：\n\n{joined}"},
-    ], temperature=0.2, structured=True)
+    ], module='word', temperature=0.2, structured=True)
     try:
         prof = round(float(data['proficiency']), 1)
         issue = str(data['issue'])
@@ -520,7 +520,7 @@ def word_save_note(payload: dict = Body(...)):
     if len(answers) > 1:
         note, source = engine.answer(
             _word_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
-            temperature=0.2)
+            module='word', temperature=0.2)
         if not note:
             return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}
     else:
@@ -554,7 +554,7 @@ def parse_save(payload: dict = Body(...)):
         return {'ok': False, 'msg': '还没有可保存的分析'}
     note, source = engine.answer(
         _parse_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
-        temperature=0.2)
+        module='parse', temperature=0.2)
     if not note:
         return {'ok': False, 'msg': '总结生成失败'}
     store.save_parse_note(note)
@@ -572,7 +572,7 @@ def parse_review():
         {'role': 'system', 'content': review.REVIEW_PARSE_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'以下是我过去的 {len(notes)} 条长难句分析笔记：\n\n{joined}'},
     ]
-    return ndjson(engine.stream_answer(messages, temperature=0.3))
+    return ndjson(engine.stream_answer(messages, module='archive', temperature=0.3))
 
 
 # ==================== 英语答疑 ====================
@@ -593,7 +593,7 @@ def chat_send(payload: dict = Body(...)):
     discussion = _discussion(payload)
     if not discussion:
         return ndjson(iter([{'error': '请先输入问题'}]))
-    return ndjson(engine.stream_answer(discussion, temperature=0.35))
+    return ndjson(engine.stream_answer(discussion, module='chat', temperature=0.35))
 
 
 @app.post('/api/chat/save')
@@ -602,7 +602,7 @@ def chat_save(payload: dict = Body(...)):
     if not discussion:
         return {'ok': False, 'msg': '还没有可保存的对话'}
     note, source = engine.answer(
-        discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], temperature=0.2)
+        discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], module='chat', temperature=0.2)
     if not note:
         return {'ok': False, 'msg': '总结失败，请稍后重试'}
     store.save_chat_note(note)
@@ -618,7 +618,7 @@ def lookup(payload: dict = Body(...)):
     explanation, source = engine.answer([
         {'role': 'system', 'content': prompts.LOOKUP_SYSTEM_PROMPT},
         {'role': 'user', 'content': f'所选：{word}\n上下文：{context}'}
-    ], temperature=0.2)
+    ], module='word', temperature=0.2)
     if not explanation:
         return {'ok': False, 'msg': '暂时查不到释义，可重试或打开剑桥词典'}
     return {'ok': True, 'word': word, 'def': explanation, 'source': source}

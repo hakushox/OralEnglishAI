@@ -20,43 +20,19 @@ import re
 import ollama
 
 import review
-from ollama_setup import check_model_installed
+from web import credentials, models, store
 from web.prompts import CORRECT_SINGLE_SYSTEM_PROMPT, CORRECTION_SYSTEM_PROMPT
 
 # ---------- 本地模型 ----------
 
-_local_model = None
-_local_checked = False
-
-
-def set_local_model(name):
-    global _local_model, _local_checked
-    _local_model, _local_checked = name, True
-
-
-def get_local_model():
-    """返回可用的本地 ollama 模型名，没有就返回 None。
-
-    不能用 ollama_setup.ensure_ollama_ready() —— 它有 input() 和 sys.exit()，
-    在服务进程里会直接把服务搞挂。check_model_installed() 是纯 subprocess，安全。
-    """
-    global _local_model, _local_checked
-    if not _local_checked:
-        try:
-            _local_model = check_model_installed()
-        except Exception:
-            _local_model = None
-        _local_checked = True
-        print(f'[engine] 本地模型: {_local_model or "不可用"}')
-    return _local_model
+local = ollama.Client(host=models.HOST, timeout=120, trust_env=False)
 
 
 # ---------- 云端 ----------
 
 def _combos():
     """把 PROVIDERS 拍平成 [(供应商名, client, 模型名), ...]，按配置顺序轮询"""
-    return [(p['name'], p['client'], m) for p in review.PROVIDERS for m in p['models']
-            if p['client'].api_key and 'PLACEHOLDER-NO-CLOUD-KEY' not in p['client'].api_key]
+    return [(p['name'], p['client'], m) for p in credentials.providers()[0] for m in p['models']]
 
 
 _start = 0   # 上次成功的位置，下次从这儿开始，避免每次都从挂掉的那家试起
@@ -100,6 +76,7 @@ def stream_cloud(messages, temperature=0.2):
     if not combos:
         return
 
+    failure = '云端模型没有返回内容'
     for i in range(len(combos)):
         pos = (_start + i) % len(combos)
         name, client, model = combos[pos]
@@ -114,6 +91,10 @@ def stream_cloud(messages, temperature=0.2):
             gen = _deltas(raw.parse())
             first = next(gen, None)          # 还没吐给前端，这里失败可以安全换下一家
         except Exception as e:
+            status = getattr(e, 'status_code', None)
+            failure = (f'{name} 授权失败，请检查密钥' if status in (401, 403) else
+                       f'{name} 额度不足或请求过快' if status == 429 else
+                       f'{name} 请求失败，请检查网络或模型服务')
             print(f'[engine] {name}/{model} 失败: {type(e).__name__}')
             continue
 
@@ -131,23 +112,31 @@ def stream_cloud(messages, temperature=0.2):
             # 已经吐出去内容了，不能重来，只能告诉用户这次被截断了
             yield {'warn': f'（{name} 中途断流，内容可能不完整，请重试）'}
         return
+    yield {'error': failure}
 
 
 # ---------- 本地流式 ----------
 
-def stream_local(messages, temperature=0.2):
-    model = get_local_model()
-    if model is None:
+def stream_local(messages, temperature=0.2, *, module='default', correction=False):
+    catalog = models.discover()
+    if not catalog:
+        yield {'error': ('无法连接 Ollama，请打开后重新检测' if catalog is None else
+                         '未检测到本地对话模型，请在设置中检查模型')}
+        return
+    try:
+        model = models.choose(catalog, models.preferences(), module)
+    except store.ArchiveError:
+        yield {'error': '本地模型设置无法读取，请检查 local-models.json 及其备份'}
         return
     started = False
     try:
-        stream = ollama.chat(
-            model=model,
-            messages=messages,
-            think=False,
-            options={'temperature': temperature},
-            stream=True,
-        )
+        kwargs = {}
+        if 'thinking' in catalog[model]:
+            kwargs['think'] = False
+        if correction:
+            kwargs['format'] = 'json'
+        stream = local.chat(model=model, messages=messages, options={'temperature': temperature},
+                            stream=True, **kwargs)
         for chunk in stream:
             piece = chunk['message']['content']
             if not piece:
@@ -156,9 +145,13 @@ def stream_local(messages, temperature=0.2):
                 started = True
                 yield {'source': f'本地 / {model}'}
             yield {'delta': piece}
+        if not started:
+            yield {'error': f'{model} 没有返回正文，请重试或更换模型'}
     except Exception as e:
         if started:
             yield {'warn': '本地回答中断，请重试'}
+        else:
+            yield {'error': f'{model} 调用失败，请检查 Ollama 或更换模型'}
         print(f'[engine] 本地模型失败: {type(e).__name__}')
         return
 
@@ -171,22 +164,26 @@ def _with_fallback(*factories):
     注意 factories 传的是「无参函数」不是生成器对象 —— 生成器一旦创建就开始占资源，
     而且只能消费一次，必须等轮到它了再现造。
     """
+    errors = []
     for factory in factories:
         produced = False
         for event in factory():
+            if event.get('error'):
+                errors.append(event['error'])
+                continue
             if event.get('delta'):
                 produced = True
             yield event
         if produced:
             return
-    yield {'error': '（生成失败，云端和本地模型均不可用）'}
+    yield {'error': '。'.join(errors) or '没有可用的模型，请检查设置'}
 
 
-def stream_answer(messages, temperature=0.2):
+def stream_answer(messages, temperature=0.2, *, module='default'):
     """通用问答：云端优先 + 本地兜底（CLAUDE.md 的硬约定）"""
     return _with_fallback(
         lambda: stream_cloud(messages, temperature),
-        lambda: stream_local(messages, temperature),
+        lambda: stream_local(messages, temperature, module=module),
     )
 
 
@@ -198,15 +195,26 @@ def stream_correction(text, scene='日常口语', *, local_first=False):
         {'role': 'system', 'content': CORRECT_SINGLE_SYSTEM_PROMPT + '\n本次场景：' + scene},
         {'role': 'user', 'content': text},
     ]
-    order = (stream_local, stream_cloud) if local_first else (stream_cloud, stream_local)
-    for source in order:
-        result, origin = with_source(source(messages, 0.15), collect_json)
+
+    def on_device():
+        return stream_local(messages, 0.15, module='practice', correction=True)
+
+    def online():
+        return stream_cloud(messages, 0.15)
+
+    errors = []
+    for source in ((on_device, online) if local_first else (online, on_device)):
+        events = list(source())
+        errors.extend(e.get('error') or e.get('warn') for e in events if e.get('error') or e.get('warn'))
+        result, origin = with_source(events, collect_json)
         if isinstance(result, dict) and all(isinstance(result.get(k), str) and result[k].strip()
                                             for k in ('minimal', 'natural')):
             yield {'source': origin, 'minimal': result['minimal'].strip(),
                    'delta': result['natural'].strip()}
             return
-    yield {'error': '没能生成完整的批改，原文已保留，请重试'}
+        if any(e.get('delta') for e in events) and not any(e.get('warn') for e in events):
+            errors.append(('本地' if source is on_device else '云端') + '模型未按格式返回最小修改和地道表达')
+    yield {'error': ('。'.join(errors) or '未收到批改结果') + '。原文已保留。'}
 
 
 def collect(events):
@@ -273,5 +281,5 @@ def with_source(events, reader):
     return reader(capture()), origin
 
 
-def answer(messages, temperature=0.2, *, structured=False):
-    return with_source(stream_answer(messages, temperature), collect_json if structured else collect)
+def answer(messages, temperature=0.2, *, structured=False, module='default'):
+    return with_source(stream_answer(messages, temperature, module=module), collect_json if structured else collect)
