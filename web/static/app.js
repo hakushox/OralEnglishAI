@@ -26,7 +26,11 @@ async function readStream(url, body, onChunk, signal) {
   let buf = '';
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) break;
+    if (done) {
+      buf += dec.decode();
+      if (buf.trim()) onChunk(JSON.parse(buf));
+      break;
+    }
     buf += dec.decode(value, { stream: true });
     const lines = buf.split('\n');
     buf = lines.pop();
@@ -246,6 +250,7 @@ function setStage(n) {
 }
 
 function resetStage() {
+  $('#p-partial').hidden = true;
   stopSpeech();
   state = { draft: '', revised: '' };
   $('#p-input').value = '';
@@ -281,6 +286,7 @@ async function correct() {
   stopSpeech();
   state = {draft:text, revised:'', minimal:'', scene:scene.value, record_id:crypto.randomUUID()};
   const attempt = state;
+  $('#p-partial').hidden = true;
   $('#p-min').textContent = '正在批改…';
   $('#min-title').textContent = '最小修改';
   $('#natural-title').textContent = state.scene + ' · 地道版';
@@ -308,12 +314,13 @@ async function correct() {
   $('#p-save').disabled = true;
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   $('#p-save-note').disabled = false;
-  let error;
+  let error, partial, origin;
   await stream('/api/practice/correct', { text, scene:state.scene, order:correctionOrder.value }, m => {
     if (attempt !== state) return;
     if (m.delta) state.revised = m.delta;
     if (m.minimal) state.minimal = m.minimal;
-    if (m.source) setOrigin($('#p-src'), m.source);
+    if (m.partial) partial = m.partial;
+    if (m.source) { origin = m.source; setOrigin($('#p-src'), m.source); }
     error = m.warn || m.error || error;
   });
   if (attempt !== state) return;
@@ -321,6 +328,13 @@ async function correct() {
   if (error || !state.minimal || !state.revised) {
     resetStage();
     $('#p-input').value = text;
+    if (partial?.minimal || partial?.natural) {
+      const box = $('#p-partial');
+      $('.label', box).textContent = partial.minimal ? '最小修改 · 地道版暂缺' : '地道表达 · 最小修改暂缺';
+      $('.en', box).textContent = partial.minimal || partial.natural;
+      setOrigin($('.origin', box), origin || '');
+      box.hidden = false;
+    }
     toast(error || '批改结果不完整，请重试');
     return;
   }
@@ -335,6 +349,7 @@ async function correct() {
 
 $('#p-play-min').onclick = e => speak($('#p-min'), state.minimal, e.currentTarget);
 $('#p-go').addEventListener('click', correct);
+$('#p-input').addEventListener('input', () => { $('#p-partial').hidden = true; });
 $('#p-input').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) correct();
 });
@@ -388,6 +403,7 @@ function addRound(title, threadSel = '#p-thread') {
 async function askWhy(url, body, title) {
   const attempt = state;
   const round = addRound(title);
+  let failed = false;
   const md = $('.md', round);
   let raw = '', origin = '';
   md.classList.add('caret');
@@ -395,13 +411,18 @@ async function askWhy(url, body, title) {
   await stream(url, body, (m) => {
     if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.warn || m.error) msg(m.warn || m.error);
+    if (m.warn || m.error) { failed = true; msg(m.warn || m.error); }
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
   stamp(md.parentElement, origin);
 
   if (attempt !== state) return;
+  if (failed || !raw.trim()) {
+    if (body.question) $('#p-why-input').value = body.question;
+    else { setStage(2); toast('分析未完成，请再点一次「想知道为什么这么改」'); }
+    return;
+  }
   $('#p-save-note').disabled = false;
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   setStage(4);                           // 读完了，追问框和保存按钮才一起滑进来
@@ -1049,9 +1070,13 @@ async function startQuiz(word, btn) {
 }
 
 async function submitAnswer(answer) {
-  $('#q-submit').disabled = true;
+  $('#q-submit').disabled = $('#q-skip').disabled = true;
   const r = await post('/api/word/quiz/answer', { answer });
-  if (!r.ok) { toast(r.msg || '提交失败'); $('#q-submit').disabled = false; return; }
+  if (!r.ok || r.result === 'retry' || r.retry) $('#q-skip').disabled = false;
+  if (!r.ok || r.result === 'retry') {
+    if (!$('#q-answer').value) $('#q-answer').value = answer;
+    if (!r.ok) { toast(r.msg || '提交失败'); $('#q-submit').disabled = false; return; }
+  }
 
   if (r.result === 'retry') {          // 批改抽风，不判死，让用户再提交一次
     $('#q-tries').textContent = r.feedback;
@@ -1068,15 +1093,16 @@ async function submitAnswer(answer) {
     return;
   }
   // 过了这题：停一下让用户看清反馈，再进下一题
-  setTimeout(() => (r.done ? finishQuiz() : showQuestion(r.q)), 1600);
+  await new Promise(resolve => setTimeout(resolve, 1600));
+  if (r.done) await finishQuiz(); else showQuestion(r.q);
 }
 
 bindSend('#q-answer', '#q-submit', submitAnswer);
 
 $('#q-skip').addEventListener('click', async () => {
-  $('#q-skip').disabled = true;
+  $('#q-submit').disabled = $('#q-skip').disabled = true;
   const r = await post('/api/word/quiz/skip', {});
-  if (!r.ok) { toast(r.msg || '跳过失败'); return; }
+  if (!r.ok) { $('#q-submit').disabled = $('#q-skip').disabled = false; toast(r.msg || '跳过失败'); return; }
   showFeedback(r);
   setTimeout(() => (r.done ? finishQuiz() : showQuestion(r.q)), 1400);
 });
@@ -1086,7 +1112,9 @@ async function finishQuiz() {
   $('#q-result').innerHTML = '<div class="card md caret">正在评估这次测验…</div>';
   const r = await post('/api/word/quiz/finish', {});
   if (!r.ok) {
-    $('#q-result').innerHTML = `<div class="card">${esc(r.msg || '评估失败')}</div>`;
+    $('#q-result').innerHTML = `<div class="card">${esc(r.msg || '评估失败')}
+      <button class="pill" data-tip="使用本轮已保存的作答重新评分，无需重新答题">重新评估</button></div>`;
+    $('#q-result button').onclick = finishQuiz;
     return;
   }
   $('#q-result').innerHTML = `
@@ -1288,16 +1316,25 @@ async function analyzeSentence(sentence) {
   const md = $('.md', round);
   let raw = '', origin = '';
   md.classList.add('caret');
+  let interrupted = false;
   await stream('/api/parse/analyze', { sentence }, (m) => {
     if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.warn || m.error) parseMsg(m.warn || m.error);
+    if (m.warn || m.error) { interrupted = true; parseMsg(m.warn || m.error); }
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
   stamp(md.parentElement, origin);
-  $('#s-save').disabled = $('#s-more-send').disabled = !raw.trim();
-  if (!raw.trim()) $('#s-input').value = sentence;
+  $('#s-save').disabled = $('#s-more-send').disabled = interrupted || !raw.trim();
+  if (interrupted || !raw.trim()) {
+    $('#s-input').value = sentence;
+    const retry = document.createElement('button');
+    retry.textContent = '重新分析';
+    retry.dataset.tip = '保留原句，再次请求完整分析';
+    retry.className = 'pill';
+    retry.onclick = () => analyzeSentence(sentence);
+    md.append(retry);
+  }
 }
 
 bindSend('#s-input', '#s-go', analyzeSentence);
@@ -1311,12 +1348,17 @@ bindSend('#s-more', '#s-more-send', async (question) => {
   const md = $('.md', round);
   let raw = '', origin = '';
   md.classList.add('caret');
+  let interrupted = false;
   await stream('/api/parse/followup', { question }, (m) => {
     if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.warn || m.error) parseMsg(m.warn || m.error);
+    if (m.warn || m.error) { interrupted = true; parseMsg(m.warn || m.error); }
   });
   md.classList.remove('caret');
+  if (interrupted || !raw.trim()) {
+    if (!$('#s-more').value) $('#s-more').value = question;
+    return;
+  }
   if (raw.trim()) {
     md.innerHTML = mdToHtml(raw);
     stamp(md.parentElement, origin);
@@ -1361,13 +1403,15 @@ $('#s-review').addEventListener('click', async (e) => {
   $('#s-report').innerHTML = '<div class="card md caret"></div>';
   const md = $('#s-report .md');
   let raw = '', origin = '';
+  let error;
   await stream('/api/parse/review', {}, (m) => {
     if (m.source) origin = m.source;
     if (m.delta) { raw += m.delta; md.textContent = raw; }
-    if (m.error) md.textContent = m.error;
+    if (m.error || m.warn) error = m.error || m.warn;
   });
   md.classList.remove('caret');
   if (raw.trim()) md.innerHTML = mdToHtml(raw);
+  if (error) md.append(document.createTextNode(error));
   stamp(md.parentElement, origin);
   btn.disabled = false;
 });
