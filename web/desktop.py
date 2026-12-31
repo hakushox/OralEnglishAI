@@ -66,15 +66,13 @@ def open_log():
 
 def serve(server, url):
     """托盘占主线程，服务正常退出、更新或启动失败时一并关闭托盘。"""
+    if sys.platform == 'darwin':
+        from web import mac_menu
+        return mac_menu.serve(server, url)
+
     import pystray
     from PIL import Image
     from web import bundle
-    if sys.platform == 'darwin':
-        import AppKit
-        from PyObjCTools import AppHelper
-        AppKit.NSApplication.sharedApplication().setActivationPolicy_(
-            AppKit.NSApplicationActivationPolicyAccessory)
-
     item = pystray.MenuItem
     menu = pystray.Menu(
         item('打开学习界面', lambda: webbrowser.open(url), default=True),
@@ -95,19 +93,13 @@ def serve(server, url):
         except BaseException as exc:
             failed.append(exc)
         finally:
-            if sys.platform == 'darwin':
-                AppHelper.callAfter(icon.stop)
-            else:
-                icon.stop()
+            icon.stop()
 
     thread = threading.Thread(target=worker, name='本机服务')
 
     def ready(icon):
         thread.start()
-        if sys.platform == 'darwin':
-            AppHelper.callAfter(setattr, icon, 'visible', True)
-        else:
-            icon.visible = True
+        icon.visible = True
 
     try:
         icon.run(setup=ready)

@@ -71,7 +71,8 @@ def main():
             print('这个窗口是程序本体，关掉它程序就停了。')
         server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level='warning'))
         runtime.shutdown = lambda: setattr(server, 'should_exit', True)
-        threading.Thread(target=runtime.open_ready, args=(server, url), daemon=True).start()
+        if not DESKTOP or sys.platform != 'darwin':
+            threading.Thread(target=runtime.open_ready, args=(server, url), daemon=True).start()
         try:
             if DESKTOP:
                 from web import desktop

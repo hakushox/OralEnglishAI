@@ -7,6 +7,8 @@
 
 ## 现在的状态
 
+- v2.1.1 按本轮授权修正 Mac 安装版启动。web/mac_menu.py 在主线程通过 AppKit 创建原生菜单栏，处理 Finder 再次打开事件并记录可见性，web/runtime.py 使用系统 open 打开浏览器。Windows 仍使用 pystray。Mac 已在隔离实例验证浏览器实际连接、图标可见、重开复用及退出。仅设置 BROWSER=true 的无界面检查不会验证这些行为。
+
 - v2.1.0 按本轮授权修改启动、打包和浏览器版。安装版保留默认浏览器，Mac 菜单栏与 Windows 托盘使用 web/desktop.py。猫头鹰菜单可打开页面、设置、检查更新、查看日志和退出。日志保存在 macOS ~/Library/Logs/SpeakNatural 或 Windows %LOCALAPPDATA%/SpeakNatural。源码启动保留终端，BROWSER=true 跳过托盘及自动开页用于自动检查。Mac 已验证实际启动及退出，Windows 已核对安装包，仍需真机验证。
 
 - 发行构建在隔离的干净源码目录执行。Mac 使用占位 API_KEY.py 和 build_web.py --mac-installer，输出 Apple Silicon DMG。Windows 通过 build_web.py --windows-installer 调用 uv 和 NSIS，集成经校验的官方 Python 3.13 嵌入版和 x64 依赖。安装器名称与 web/updates.py 对应。端到端测试见 web/test_release.py 与 .github/check-package.cjs。

@@ -4,6 +4,8 @@ import os
 import re
 import secrets
 import sqlite3
+import subprocess
+import sys
 import time
 import webbrowser
 from contextlib import closing, contextmanager
@@ -51,6 +53,21 @@ def require_local(request: Request):
         raise HTTPException(403, '请从本机应用页面操作')
 
 
+def open_page(url):
+    """Mac 安装版通过系统打开网址，失败时给出可以手动访问的地址。"""
+    if sys.platform != 'darwin' or not bundle.installed():
+        return webbrowser.open(url)
+    try:
+        subprocess.run(['/usr/bin/open', url], check=True, timeout=8)
+        print('已请求默认浏览器打开', url)
+        return True
+    except (OSError, subprocess.SubprocessError) as exc:
+        from web.desktop import alert
+        print('打开网页失败', type(exc).__name__)
+        alert(f'无法自动打开浏览器，请手动访问 {url}')
+        return False
+
+
 def probe(port):
     base = f'http://127.0.0.1:{port}'
     try:
@@ -86,10 +103,10 @@ def single_instance(preferred, pick_port):
                 if service:
                     if service.get('revision') != LOADED or service.get('changed'):
                         print('检测到不同版本，请在已打开的 SpeakNatural 中退出服务，再重新启动。')
-                        webbrowser.open(f'http://127.0.0.1:{port}/?restart=1')
+                        open_page(f'http://127.0.0.1:{port}/?restart=1')
                     else:
                         print('已打开正在运行的 SpeakNatural。')
-                        webbrowser.open(f'http://127.0.0.1:{port}/')
+                        open_page(f'http://127.0.0.1:{port}/')
                     yield None
                     return
                 time.sleep(0.25)
@@ -108,6 +125,6 @@ def open_ready(server, url):
     for _ in range(300):
         if server.started:
             if os.environ.get('BROWSER') != 'true':
-                webbrowser.open(url)
+                open_page(url)
             return
         time.sleep(0.1)

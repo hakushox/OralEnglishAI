@@ -54,6 +54,16 @@ class ReleaseTests(unittest.TestCase):
             self.assertTrue(self.client.post('/api/voice/enable', headers=self.headers).json()['ok'])
             warm.assert_called_once()
 
+    def test_mac_open_page(self):
+        url = 'http://127.0.0.1:8790/'
+        with patch.object(runtime.sys, 'platform', 'darwin'), patch.object(runtime.bundle, 'installed', return_value=True), \
+                patch.object(runtime.subprocess, 'run') as launch, patch('web.desktop.alert') as alert:
+            self.assertTrue(runtime.open_page(url))
+            launch.assert_called_once_with(['/usr/bin/open', url], check=True, timeout=8)
+            launch.side_effect = OSError()
+            self.assertFalse(runtime.open_page(url))
+            self.assertIn(url, alert.call_args.args[0])
+
     def test_no_second_instance(self):
         with patch.object(runtime, 'SAVE_DIR', self.folder), patch.object(runtime, 'probe', return_value=None):
             with runtime.single_instance(8790, lambda port: port) as first:
