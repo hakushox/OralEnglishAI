@@ -129,7 +129,7 @@ for (const [id, url] of [['#a-analyze','/api/archive/analyze'], ['#a-structure',
     buttons.forEach(b => b.disabled = true);
     let raw = '', origin = '', error = '';
     try {
-      await stream(url, {}, m => {
+      await stream(url, {module:'archive'}, m => {
         if (m.source) origin = m.source;
         if (m.delta) { raw += m.delta; md.textContent = raw; }
         if (m.warn || m.error) error = m.warn || m.error;

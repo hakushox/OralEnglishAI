@@ -29,6 +29,8 @@ document.querySelector('#silence').onclick = stopSpeech;
 async function speak(el, text, btn) {
   if (!text?.trim()) return;
   stopSpeech();
+  const module = currentModule();
+  let offline = deviceOnly();
   const job = playback = { el, text, btn, request: new AbortController() };
   btn.setAttribute('aria-busy', 'true');
   soundBar.hidden = false;
@@ -40,14 +42,16 @@ async function speak(el, text, btn) {
     toast('朗读失败，请检查网络或设备的英语语音', '重试', () => speak(el, text, btn));
   }
   try {
+    if (offline) throw Error();
     let data = audioCache.get(text);
     if (!data) {
       job.timeout = setTimeout(() => job.request.abort(), 15000);
       const res = await fetch('/api/tts', {
         method: 'POST', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({text}), signal: job.request.signal
+        body: JSON.stringify({text, module}), signal: job.request.signal
       });
       data = await res.json();
+      if (data.device_only) offline = true;
       clearTimeout(job.timeout);
       if (!res.ok || !data.ok || !data.audio) throw Error();
       if (audioCache.size >= 24) audioCache.delete(audioCache.keys().next().value);
@@ -80,7 +84,12 @@ async function speak(el, text, btn) {
     if (!window.speechSynthesis) return failed();
     soundState.textContent = '使用设备语音';
     const voice = job.voice = new SpeechSynthesisUtterance(text);
-    voice.lang = 'en-US';
+    if (offline || deviceOnly()) {
+      const voices = speechSynthesis.getVoices().filter(v => v.localService && /^en[-_]/i.test(v.lang));
+      if (!voices.length) { done(); return toast('没有可用的设备英语语音，已跳过联网朗读'); }
+      voice.voice = voices.find(v => v.lang === 'en-US') || voices[0];
+    }
+    voice.lang = voice.voice?.lang || 'en-US';
     voice.rate = Number(speed.value);
     voice.onend = done;
     voice.onerror = failed;

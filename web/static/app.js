@@ -48,8 +48,16 @@ function sourceText(source) {
 
 // 历史对话也使用生成时的额度，避免用当前余额覆盖旧记录。
 function setOrigin(tag, source) {
-  const [model, ...quota] = source.split(' · ');
+  const [model, ...parts] = source.split(' · ');
+  const quota = parts.filter(x => !x.startsWith('切换：'));
+  const reasons = parts.filter(x => x.startsWith('切换：')).map(x => x.slice(3));
   tag.textContent = sourceText(model);
+  if (reasons.length) {
+    const note = document.createElement('span');
+    note.className = 'route-reason';
+    note.textContent = ' · ' + reasons.join('，') + '，已切换';
+    tag.append(note);
+  }
   delete tag.dataset.tip;
   if (/^(本地|ollama)\s*\//i.test(model)) return;
   const details = quota.map(line => line.replace(/余 (\d+)次\/日/, '当日剩余 $1 次')
@@ -225,6 +233,7 @@ $$('.nav button').forEach((b) => {
     $('#v-' + b.dataset.view).classList.add('on');
     closePop();
     stopSpeech();
+    showRoute();
     if (b.dataset.view === 'archive') loadArchive();
     if (b.dataset.view === 'word') refreshWordCount();   // 只更新计数，不自动打开某个词
     if (b.dataset.view === 'parse') refreshParseCount();
@@ -274,9 +283,6 @@ function resetStage() {
 }
 
 
-const correctionOrder = $('#correction-order');
-correctionOrder.value = localStorage.getItem('sn-order') || 'cloud';
-correctionOrder.onchange = () => localStorage.setItem('sn-order', correctionOrder.value);
 const scene = $('#scene');
 scene.value = localStorage.getItem('sn-scene') || '日常口语';
 scene.onchange = () => localStorage.setItem('sn-scene', scene.value);
@@ -315,7 +321,7 @@ async function correct() {
   $('#p-save-note').textContent = '总结这段讨论，存进记录';
   $('#p-save-note').disabled = false;
   let error, partial, origin;
-  await stream('/api/practice/correct', { text, scene:state.scene, order:correctionOrder.value }, m => {
+  await stream('/api/practice/correct', { text, scene:state.scene, order:legacyOrder() }, m => {
     if (attempt !== state) return;
     if (m.delta) state.revised = m.delta;
     if (m.minimal) state.minimal = m.minimal;
@@ -623,13 +629,14 @@ function setupMic(btn) {
     // 记住开录前已有的内容 —— 不清空，方便分几次说完
     base = target.value;
     live = '';
-    capTag.textContent = '实时·粗略';
+    const offline = deviceOnly();
+    capTag.textContent = offline ? '本地录音' : '实时·粗略';
     capText.textContent = '听着…';
     // 明确告诉用户：不点第二次不会开始转写。不然容易以为说完就完了
     capHint.textContent = '再点一次麦克风 → 结束并开始转写';
     cap.classList.remove('busy');
     cap.classList.add('on');
-    sr = startLiveCaption(lang, (text) => {
+    sr = offline ? null : startLiveCaption(lang, (text) => {
       live = text;
       if (on) capText.textContent = text || '听着…';
     });
@@ -1693,6 +1700,7 @@ document.addEventListener('mouseup', e => {
     card.style.left = Math.max(10, Math.min(rect.left, innerWidth - card.offsetWidth - 12)) + scrollX + 'px';
     card.style.top = Math.max(8, Math.min(rect.bottom + 8, innerHeight - card.offsetHeight - 12)) + scrollY + 'px';
   }
+  const module = currentModule();
   const [lookup, play, quote, cam, add] = $$('button', card);
   if (text.split(/\s+/).length > 10) { cam.hidden = true; add.hidden = true; }
   place();
@@ -1707,7 +1715,7 @@ document.addEventListener('mouseup', e => {
   async function explain() {
     lookup.disabled = add.disabled = true;
     $('.def', card).textContent = '查询中…';
-    const r = await post('/api/lookup', {word:text, context});
+    const r = await post('/api/lookup', {word:text, context, module});
     if (pop !== card) return;
     definition = r.ok ? r.def : '';
     $('.def', card).textContent = definition || r.msg;

@@ -49,6 +49,7 @@ async function checkEnv() {
     if (!env.stt) { $('#model-state').textContent = env.msg || '无法读取模型设置。'; return; }
     environment = env;
     renderModels(env);
+    renderRoutes(env);
     cloudStatus();
     const s = env.stt, pull = env.pull || {}, busy = pull.phase === 'pulling';
     const model = $('#model-install');
@@ -89,7 +90,7 @@ function renderModels(env) {
   }
 }
 
-$('#model-picker').onchange = async event => {
+$('#system-panel').onchange = async event => {
   const select = event.target;
   if (!select.dataset.module) return;
   select.disabled = true;
@@ -141,7 +142,7 @@ async function enableVoice() {
   if (s.ready || ['loading','downloading'].includes(s.phase)) return openSettings();
   const size = s.cached ? '优先加载已有的语音模型，缺失文件可能需要联网补齐。' :
     '将从 Hugging Face 下载约 1.5 GB 的 Whisper 语音模型。';
-  if (!confirm('启用语音输入？\n' + size + '\n录音定稿在本机处理。实时字幕由浏览器提供，可能会将音频发送到其语音服务。\n准备完成后，再点麦克风开始录音。')) return;
+  if (!confirm('启用语音输入？\n' + size + '\n录音定稿在本机处理。仅本地模式停用联网字幕。其他模式下，浏览器实时字幕可能向语音服务发送音频。\n准备完成后，再点麦克风开始录音。')) return;
   const r = await localAction('voice/enable');
   if (!r.ok) return alert(r.msg);
   await checkEnv();

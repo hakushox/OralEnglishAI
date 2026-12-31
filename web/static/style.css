@@ -1058,3 +1058,19 @@ button[aria-busy=true] { color: var(--accent); }
   .mast #system-open { order:4; font-size:12px; padding:5px 9px; }
   #sysbar.on { flex-wrap:wrap; }
 }
+
+/* 模型策略与每次回答的实际来源分开展示。 */
+#route-now { appearance:none; background:transparent; border:0; cursor:pointer; display:block; max-width:100%; overflow-wrap:anywhere; margin:9px 0 0 auto; padding:3px 0; color:var(--text-3); font:12px/1.5 var(--font); }
+#route-now[hidden] { display:none; }
+#route-now:hover, .route-reason, #system-panel #route-status { color:var(--accent-text); }
+#route-modes { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; padding:4px;
+  margin-top:12px; background:var(--sunken); border-radius:11px; }
+#route-modes button { appearance:none; border:0; background:transparent; cursor:pointer; font-family:inherit; padding:9px 1px; border-radius:8px; font-size:14px; color:var(--text-2); }
+#route-modes button:hover { background:var(--surface-2); }
+#route-modes button[aria-pressed=true] { background:var(--accent); color:var(--accent-on); font-weight:600; }
+#route-status:empty { display:none; }
+#module-routes details { padding:10px 0; border-top:1px solid var(--border); }
+#module-routes summary { font-size:14px; }
+#module-routes summary span { float:right; color:var(--text-3); font-weight:400; }
+#module-routes .model-line { margin:10px 0 0; }
+#system-panel #route-help, #system-panel #route-status { margin:8px 0; font-size:13px; }

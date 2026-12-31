@@ -13,7 +13,7 @@
 
   <header class="mast">
     <strong><img class="monogram" src="/static/logo.svg" alt="">SpeakNatural</strong>
-    <button id="system-open" class="pill" data-tip="安装本地模型、启用语音或检查更新">设置与更新</button>
+    <button id="system-open" class="pill" data-tip="选择模型策略、配置云端密钥、启用语音或检查更新">设置与更新</button>
     <label class="palette"><span>配色</span>
       <select aria-label="选择主题配色" id="theme">
         <option value="paper">原纸 · 自动</option>
@@ -34,18 +34,32 @@
   </nav>
 
   <!-- 环境提示条：语音模型在下载 / 没装 ollama。没话说时完全不占位置 -->
+  <button id="route-now" data-tip="查看当前模块的模型策略，点此更改" hidden></button>
   <div id="restart-note" hidden></div>
   <div id="sysbar"></div>
   <dialog id="system-panel">
     <div class="row"><h2>设置与更新</h2>
       <button class="pill" id="system-close" data-tip="返回当前学习页面">关闭</button></div>
     <section>
-      <strong>本地英语模型</strong>
+      <strong>模型策略</strong>
+      <div id="route-modes" role="group" aria-label="模型策略">
+        <button data-mode="smart" data-tip="先请求云端，无法完成时自动改用本地模型">智能</button>
+        <button data-mode="cloud" data-tip="只调用云端模型，没有可用密钥时提示配置">仅云端</button>
+        <button data-mode="local" data-tip="只调用本机模型，关闭联网朗读和实时字幕">仅本地</button>
+        <button data-mode="custom" data-tip="给五个学习模块分别指定策略和模型">按模块</button>
+      </div>
+      <p id="route-help" role="status">正在读取策略…</p>
+      <label class="model-line" id="cloud-default-row">默认云端<select data-cloud="default"></select></label>
+      <div id="module-routes" hidden></div>
+      <p id="route-status" role="status"></p>
+    </section>
+    <section>
+      <strong>本地模型 · Ollama</strong>
       <p id="model-state" role="status">正在检测 Ollama…</p>
       <div id="model-picker" hidden>
         <label class="model-line">默认模型<select data-module="default"></select></label>
         <details>
-          <summary>按模块选择模型</summary>
+          <summary>各模块的本地模型</summary>
           <p>仅在使用本地模型时生效。指定模型不可用时，暂时跟随默认选择。</p>
           <label class="model-line">单词<select data-module="word"></select></label>
           <label class="model-line">英语答疑<select data-module="chat"></select></label>
@@ -62,8 +76,8 @@
     </section>
     <section>
       <details id="cloud-settings">
-        <summary>云端模型 · 可选</summary>
-        <p>保存后默认优先将学习内容发送至所配平台，云端失败时使用本地模型。表达批改可选本地优先，失败时仍会尝试云端。</p>
+        <summary>云端密钥 · Groq / Cloudflare</summary>
+        <p>只有策略允许云端时，才会向所选平台发送学习内容。选择自动时可能尝试多个已配置的平台。</p>
         <label class="model-line">平台<select id="cloud-name"><option value="groq">Groq</option><option value="cloudflare">Cloudflare</option></select></label>
         <p id="cloud-status" role="status"></p>
         <label class="model-line" id="cloud-account-row" hidden>账户 ID<input id="cloud-account" spellcheck="false" autocomplete="off" placeholder="32 位账户 ID"></label>
@@ -102,9 +116,7 @@
         <div class="row" style="margin-bottom:12px">
           <label class="hero-label" for="scene">表达场景</label>
           <select id="scene" class="choice"><option>日常口语</option><option>日常写作</option><option>正式写作</option></select>
-          <select id="correction-order" class="choice" aria-label="批改模型顺序" data-tip="优先来源失败后尝试另一来源">
-            <option value="cloud">云端优先</option><option value="local">本地优先</option>
-          </select>
+          <button class="pill" id="practice-route" data-tip="在模型策略中调整表达批改及追问的来源">模型策略</button>
         </div>
         <div class="field">
           <textarea id="p-input" rows="3" placeholder="写下英文原句或段落，也可以点麦克风说"></textarea>
@@ -490,6 +502,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/review.js"></script>
 <script src="/static/dialogs.js"></script>
+<script src="/static/routing.js"></script>
 <script src="/static/setup.js"></script>
 </body>
 </html>
