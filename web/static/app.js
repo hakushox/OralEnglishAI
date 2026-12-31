@@ -949,7 +949,9 @@ function mountCoverflow(opts) {
     layout();
   };
 
+  const resize = new ResizeObserver(fitHeight);
   slides.forEach((slide, i) => {
+    resize.observe($('.wbig', slide));
     $('.wbig', slide).addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]');
       if (act) { onAction(act.dataset.act, items[i], slide, act); return; }

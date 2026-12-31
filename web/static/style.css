@@ -623,14 +623,12 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 .wslide.up .wbig-foot .chev { transform: rotate(180deg); }
 
 .wbig-detail {
-  max-height: 0; overflow: hidden; opacity: 0;
-  transition: max-height 0.4s var(--ease), opacity 0.3s var(--ease);
+  display:grid; grid-template-rows:0fr; overflow:hidden; opacity:0;
+  transition: grid-template-rows 0.4s var(--ease), opacity 0.3s var(--ease);
 }
-.wslide.up .wbig-detail { max-height: 1600px; opacity: 1; }
-.wbig-detail-inner {
-  margin-top: 13px; padding-top: 13px;
-  border-top: 0.5px solid var(--border);
-}
+.wslide.up .wbig-detail { grid-template-rows:1fr; opacity: 1; }
+.wbig-detail-inner { min-height:0; overflow:hidden; }
+.wbig-detail-inner::before { content:""; display:block; margin:13px 0; border-top:1px solid var(--border); }
 
 .pager-foot {
   display: flex; align-items: center; gap: 12px;

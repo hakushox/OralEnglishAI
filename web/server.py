@@ -174,7 +174,7 @@ def save_note(payload: dict = Body(...)):
     source = ''
     if len(answers) > 1:
         note, source = engine.answer(
-            _why_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
+            _why_thread + [{'role': 'user', 'content': prompts.practice_note_prompt(len(answers))}],
             temperature=0.2)
         if not note:
             return {'ok': False, 'msg': '总结失败，原笔记未更改，请重试'}

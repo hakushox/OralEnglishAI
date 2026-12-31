@@ -21,6 +21,27 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(self.client.close)
         self.headers = {'origin': 'http://127.0.0.1:8790', 'x-speaknatural': runtime.INSTANCE}
 
+    def test_practice_notes_follow_completed_rounds(self):
+        for rounds in (1, 2, 4, 8):
+            history = [{'role': 'system', 'content': '分析'}]
+            for i in range(rounds):
+                history.extend([{'role':'user', 'content':f'疑问{i}'},
+                                {'role':'assistant', 'content':f'分析{i}'}])
+            with patch('web.server._threads', return_value={'practice':history}), \
+                    patch('web.server.engine.answer', return_value=('笔记', '来源')) as answer, \
+                    patch('web.server.store.add_note', return_value=True):
+                result = self.client.post('/api/practice/save-note', json={'revised':'Hi'}).json()
+                self.assertTrue(result['ok'])
+                if rounds == 1:
+                    answer.assert_not_called()
+                    self.assertEqual(result['note'], '分析0')
+                else:
+                    messages = answer.call_args.args[0]
+                    self.assertEqual(messages[:-1], history)
+                    self.assertIn(f'{rounds} 轮', messages[-1]['content'])
+                    self.assertIn({2:'首次批改', 4:'独立的追问', 8:'按知识点分组'}[rounds],
+                                  messages[-1]['content'])
+
     def test_voice_requires_consent(self):
         with patch.object(stt, 'warm') as warm, patch.object(stt, 'get_model') as load, \
                 patch('web.setup.detect', return_value=False):
