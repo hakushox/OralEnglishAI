@@ -10,7 +10,7 @@ header{border-bottom:1px solid #353733;padding-bottom:14px}
 img{width:37px;height:37px}strong{font:700 21px Georgia;letter-spacing:-.8px}
 small{margin-left:auto;color:#e9bf71;font-size:12px}
 p{color:#babbb4;font-size:12px;min-height:38px;margin:11px 0}
-section{margin-top:16px;padding:4px;gap:3px;border-radius:10px;background:#242724}
+h2{font-size:12px;margin:14px 0 4px;color:#b9b8ae}section{margin-top:0;padding:4px;gap:3px;border-radius:10px;background:#242724}
 button{cursor:pointer;color:inherit;border:0;background:transparent;font:inherit;border-radius:7px;padding:8px;flex:1}
 button:hover{background:#41433d}
 [aria-pressed=true]{background:#47453b;color:#ffdb91}
@@ -22,21 +22,29 @@ footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
 #info{font-size:12px;margin-top:12px;color:#d9ceaf;overflow-wrap:anywhere}
 </style>
 <header><img src="owl.png" alt=""><strong>SpeakNatural</strong><small>双语阅读</small></header>
+<h2>翻译引擎</h2>
 <section>
-<button id="follow" data-tip="使用桌面端英语答疑的模型策略">跟随答疑</button>
-<button id="cloud" data-tip="仅使用答疑配置的云端，遵守桌面端仅本地限制">仅云端</button>
+<button id="follow" data-tip="按桌面端允许的模型顺序翻译">智能</button>
+<button id="cloud" disabled data-tip="正在检查桌面端设置">仅云端</button>
 <button id="local" data-tip="只用本机 Ollama 翻译">仅本地</button>
 </section>
+<h2>翻译范围</h2>
 <section>
 <button id="full" data-tip="包含导航、按钮、表格和页脚">全页翻译</button>
 <button id="article" data-tip="只翻译文章主要内容，减少用量">仅正文</button>
 </section>
 <p id="notice"></p>
 <button id="go" data-tip="只翻译当前标签页可见的英文，向下阅读时继续翻译">翻译当前网页 ↓</button>
+<button id="tools" style="width:100%;margin-top:6px" data-tip="显示页面上的猫头鹰，保持原文，暂不发起翻译" disabled>只打开浮窗</button>
 <footer hidden>
 <button id="toggle" data-tip="暂时隐藏或显示译文，保留本页缓存">只看原文</button>
 <button id="stop" data-tip="停止请求，移除译文并清空本页缓存">结束翻译</button>
 </footer>
+<details style="margin-top:12px;font-size:12px;color:#ccc"><summary>用量与缓存</summary>
+<div id="stats"></div>
+<label><input type="checkbox" id="reuse">记住本站导航短译文 7 天</label>
+<div>仅保存在此设备，取消勾选清除此站缓存。</div>
+</details>
 <div id="info" role="status"></div>
 <script src="popup.js"></script>
 </html>

@@ -3,6 +3,7 @@
   if (globalThis.speakNaturalReader) return;
   globalThis.speakNaturalReader = true;
   const excluded = 'form,textarea,input,select,pre,code,svg,canvas,script,style,noscript,[role="textbox"],[contenteditable]:not([contenteditable=false]),[aria-hidden=true],[hidden],[translate=no],.notranslate';
+  const menus = 'nav,header,[role=navigation],[role=menu],[role=menubar],[role=tablist],[role=tabpanel],[popover]';
   const bodyOnly = 'nav,aside,footer,button,table,[role=navigation],[role=menu]';
   const blocks = 'h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dd,dt,div,summary,th,td,caption,a,button,span,small,time,label';
   const paragraph = 'p,h1,h2,h3,h4,h5,h6,blockquote,figcaption,dd,dt,summary,button,a,th,td,caption';
@@ -21,7 +22,7 @@
   function element() {
     const node = document.createElement('span');
     mine.add(node);
-    node.style.cssText = 'all:initial!important;display:block!important;min-width:0!important;';
+    node.style.cssText = 'all:initial!important;visibility:inherit!important;color:inherit!important;display:block!important;min-width:0!important;';
     return node;
   }
   function original(node) {
@@ -47,6 +48,10 @@
   }
   function candidate(s,node) {
     if (mine.has(node) || !node.matches(blocks) || node.closest(excluded)) return false;
+    if (s.scope === 'full' && node.closest(menus)) {
+      const link = node.closest('a,button,[role=menuitem],[role=tab]');
+      if (link?.matches(blocks) && !link.querySelector('ul,ol,nav,[role=menu],a,button')) return node === link;
+    }
     if (node.matches('div,li') && node.querySelector(nested)) return false;
     if (s.scope === 'article' && (node.closest(bodyOnly) || (s.hasMain && !node.closest('main,article,[role=main]')))) return false;
     const parent = node.parentElement;
@@ -101,6 +106,10 @@
       for (const r of records) {
         if (r.type === 'attributes') {
           if (mine.has(r.target)) continue;
+          if (['class','style','aria-expanded','open'].includes(r.attributeName)) {
+            if (r.target.closest(menus) || r.target.matches('details,[aria-expanded]')) menuChanged(s);
+            continue;
+          }
           if (r.target.closest(excluded)) {
             remove(s,r.target);
             for (const n of r.target.querySelectorAll(blocks)) remove(s,n);
@@ -130,21 +139,37 @@
       if (dirty.size) schedule();
     });
     s.observer.observe(document.body,{childList:true,subtree:true,characterData:true,
-      attributeFilter:['hidden','aria-hidden','translate','contenteditable']});
+      attributeFilter:['hidden','aria-hidden','translate','contenteditable','class','style','aria-expanded','open']});
   }
-  function draw(node, result) {
+  // 悬停和焦点切换可能只改变 CSS，元素的交叉区域保持不变。
+  function menuChanged(s) {
+    clearTimeout(s.menuTimer);
+    s.menuTimer = setTimeout(()=>{
+      if (session !== s || !samePage(s) || s.paused) return;
+      for (const [node,item] of s.rendered) {
+        if (node.isConnected && !node.closest(menus + ',details,[aria-expanded]') && !node.matches('a,button')) continue;
+        if (!node.isConnected || !node.checkVisibility({visibilityProperty:true,opacityProperty:true}) ||
+            (node.closest(menus) && original(node) !== item.text)) {
+          remove(s,node);
+          if (node.isConnected && candidate(s,node)) s.viewport.observe(node);
+        }
+      }
+      schedule();
+    },175);
+  }
+  function draw(node, result, text) {
     const host = element();
     const style = getComputedStyle(node);
     const label = document.createElement('span');
     label.lang = 'zh-CN';
     label.style.cssText = 'display:block;margin:.46em 0 .6em;line-height:1.65;font-family:system-ui,sans-serif;font-weight:400;text-align:start;direction:ltr;overflow-wrap:anywhere;border-inline-start:2px solid #cf913e;padding-inline-start:.72em;opacity:.86;';
-    label.style.color = style.color;
+    label.style.color = 'inherit';
     label.style.fontSize = Math.max(14,Math.min(24,parseFloat(style.fontSize)*.94))+'px';
     const compact = node.matches('a,button,th,td,small,time,span,label,summary') ||
         node.closest('nav,footer,aside,[role=navigation]') || style.whiteSpace === 'nowrap';
     if (compact) {
       label.style.cssText = 'font:normal 0.85em/1.4 system-ui;opacity:.84;white-space:normal;overflow-wrap:anywhere;';
-      label.style.color = style.color;
+      label.style.color = 'inherit';
       label.style.fontSize = Math.max(11,parseFloat(style.fontSize)*.82)+'px';
       host.style.setProperty('display','inline','important');
       host.style.setProperty('pointer-events','none','important');
@@ -153,32 +178,43 @@
     label.textContent = (compact ? ' · ' : '') + result.value;
     label.title = result.source;
     host.attachShadow({mode:'closed'}).append(label);
+    const nav = compact && node.closest(menus);
+    const height = nav && node.getBoundingClientRect().height;
+    const navHeight = nav && nav.getBoundingClientRect().height;
     node.append(host);
     // 有固定高度或宽度的控件不强行撑开，改在悬停时显示译文。
-    if (compact && node.clientWidth && (node.scrollWidth > node.clientWidth + 2 ||
-        node.scrollHeight > node.clientHeight + 2)) {
+    if ((nav && (node.getBoundingClientRect().height > height + 2 || nav.getBoundingClientRect().height > navHeight + 2)) || (compact && node.clientWidth && (node.scrollWidth > node.clientWidth + 2 ||
+        node.scrollHeight > node.clientHeight + 2))) {
       host.style.setProperty('position','absolute','important');
       label.style.cssText = 'display:none;position:fixed;z-index:2147483645;background:#191c1a;color:#fff8e8;padding:6px 10px;border-radius:7px;max-width:75vw;white-space:normal;font:14px/1.45 system-ui';
       label.textContent = result.value;
       const cleanup = new AbortController();
       host.cleanup = () => cleanup.abort();
       const opt = {signal:cleanup.signal};
-      node.addEventListener('pointerenter', () => {
+      const show = () => {
         const r = node.getBoundingClientRect();
         label.style.display = 'block';
         label.style.left = Math.max(0,Math.min(innerWidth-label.offsetWidth, r.left))+'px';
         label.style.top = (r.bottom + label.offsetHeight < innerHeight ? r.bottom : Math.max(0,r.top-label.offsetHeight))+'px';
-      },opt);
-      node.addEventListener('pointerleave',()=>{label.style.display='none';},opt);
+      };
+      const hide = ()=>{ label.style.display='none'; };
+      node.addEventListener('pointerenter',show,opt);
+      node.addEventListener('focus',show,opt);
+      node.addEventListener('pointerleave',hide,opt);
+      node.addEventListener('blur',hide,opt);
+      if (node.matches(':hover,:focus')) show();
     }
-    session.rendered.set(node,{host,display:compact?'inline':'block'});
+    session.rendered.set(node,{host,text,display:compact?'inline':'block'});
   }
   function report(s) {
-    s.message = s.error || (s.paused ? '原文模式' : s.busy ? '正在翻译…' : s.rendered.size ? (s.cloudBlocked && s.mode === 'follow' ? '未授权 · 已用本地' : '双语阅读') : '附近暂无英文内容');
+    s.message = s.error || (s.pick ? '划选英文' : s.paused ? '原文模式' : s.busy ? '正在翻译…' : s.rendered.size ? (s.cloudBlocked && s.mode === 'follow' ? '未授权 · 已用本地' : '双语阅读') : '附近暂无英文内容');
     s.label.textContent = s.message;
     s.label.title = s.source || '';
     if (s.error) s.reveal();
     s.switcher.textContent = s.error ? '重试' : s.paused ? '双语' : '原文';
+    s.switcher.hidden = !!s.pick && !s.error;
+    s.pickButton.textContent = s.pick ? '退出划词' : '划词';
+    s.pickButton.setAttribute('aria-pressed', String(!!s.pick));
   }
   function controls(s) {
     const panel = s.panel = element();
@@ -284,6 +320,56 @@
     chrome.storage.local.get('dock').then(data=>{
       if (!drag && !moved && data.dock && session===s) { dock=data.dock; place(); }
     });
+    const preview = s.preview = document.createElement('div');
+    preview.style.cssText = 'position:absolute;width:min(300px,78vw);background:#191d1b;color:#faf5e9;padding:12px 15px;border:1px solid #ffffff30;border-radius:14px;box-shadow:0 6px 22px #0003;font:15px/1.6 system-ui;overflow:auto;overflow-wrap:anywhere;max-height:38vh';
+    preview.hidden = true;
+    root.append(preview);
+    s.pickButton = button('暂停网页翻译，划选英文后使用当前引擎翻译。再次点击恢复','划词',()=>{
+      s.error = '';
+      s.selection = s.queued = null;
+      preview.hidden = true;
+      if (!s.pick) {
+        s.beforePick = s.paused;
+        if (!s.paused) toggle(s);
+        s.pick = true;
+      } else {
+        s.pick = false;
+        if (!s.beforePick) toggle(s,true);
+      }
+      report(s);
+      place();
+    });
+    const pick = e=>{
+      if (!s.pick || !e.isTrusted || !samePage(s) || e.target === panel) return;
+      if (e.type === 'keyup' && !e.key.startsWith('Arrow')) return;
+      s.selection = s.queued = null;
+      preview.hidden = true;
+      const sel = getSelection();
+      if (!sel?.rangeCount || sel.isCollapsed) return;
+      const range = sel.getRangeAt(0);
+      const container = range.commonAncestorContainer;
+      const parent = container.nodeType === 1 ? container : container.parentElement;
+      if (!parent || parent.closest(excluded) || mine.has(parent) ||
+          [...parent.querySelectorAll(excluded)].some(n=>range.intersectsNode(n))) return;
+      const text = sel.toString().trim();
+      if (!/[a-z]/i.test(text)) return;
+      preview.hidden = false;
+      preview.style[dock.right?'left':'right'] = 'auto';
+      preview.style[dock.right?'right':'left'] = '0';
+      preview.style[dock.ratio>.5?'top':'bottom'] = 'auto';
+      preview.style[dock.ratio>.5?'bottom':'top'] = 'calc(100% + 8px)';
+      if (text.length > 4500) {
+        preview.textContent = '选文过长，请分段划选。';
+        return;
+      }
+      const result = s.cache.get(text);
+      preview.textContent = result?.value || '正在翻译…';
+      if (!result) {
+        s.selection = s.queued = {text};
+        schedule();
+      }
+    };
+    for (const type of ['pointerup','keyup']) document.addEventListener(type,pick,{signal:s.events.signal});
     s.switcher = button('切换原文和双语，出错时可重试','原文',()=>toggle(s));
     button('结束翻译并移除译文','×',end);
     root.append(box);
@@ -303,6 +389,8 @@
     session = null;
     disconnect(s);
     clearTimeout(s.timer);
+    clearTimeout(s.menuTimer);
+    clearTimeout(s.scrollTimer);
     s.observer.disconnect();
     s.viewport.disconnect();
     s.events.abort();
@@ -313,6 +401,11 @@
   }
   function toggle(s, resume = false) {
     if (!samePage(s)) return end();
+    if (s.pick && (resume || s.error)) {
+      s.pick = false;
+      s.selection = s.queued = null;
+      s.preview.hidden = true;
+    } else if (s.pick) return;
     s.paused = !(resume || s.error || s.paused);
     s.error = '';
     // 暂停时不再提交新批次，保留本页授权和已发出的响应。
@@ -322,7 +415,13 @@
   }
   function schedule() {
     const s = session;
-    if (!s || s.timer || s.paused || s.busy || s.error || document.hidden) return;
+    if (!s || s.busy || s.error || document.hidden) return;
+    if (s.pick && s.queued && samePage(s)) {
+      const next = s.queued;
+      s.queued = null;
+      return submit(s,[next.text],[],next);
+    }
+    if (s.timer || s.paused) return;
     s.timer = setTimeout(() => {
       s.timer = null;
       if (session === s && !s.paused && !document.hidden) scan(s);
@@ -345,6 +444,7 @@
   }
   function scan(s) {
     if (!samePage(s)) return end();
+    if (s.scrollTimer) return;
     const texts = [], candidates = [];
     for (const node of s.visible) {
       if (!node.isConnected || s.rendered.has(node) || !candidate(s,node) ||
@@ -358,7 +458,8 @@
       candidates.push({node,text,priority: (off ? 4 : 0) + (node.closest('nav,header,footer,aside') ? 2 : 0) + (text.length < 32 ? 1 : 0)});
     }
     let size = 0;
-    const ready = [];
+    const ready = [], navigation = [];
+    const limit = s.limit || (s.mode === 'cloud' ? 16 : 8);
     for (const {node,text} of candidates.sort((a,b)=>a.priority-b.priority)) {
       let entry = s.fragments.get(node);
       if (!entry || entry.text !== text) {
@@ -370,19 +471,24 @@
       parts.forEach((part,i)=>{ cached[i] ??= s.cache.get(part); });
       if (cached.every(Boolean)) {
         s.fragments.delete(node);
-        ready.push({node,result:{value:cached.map(c=>c.value).join(' '),source:cached[0].source}});
+        ready.push({node,text,result:{value:cached.map(c=>c.value).join(' '),source:cached[0].source}});
         continue;
       }
       for (const [i,part] of parts.entries()) {
-        if (texts.length >= 4) break;
+        if (texts.length >= limit || (texts.length >= 4 && size >= 1200)) break;
         if (cached[i] || texts.includes(part) || size+part.length > 4500) continue;
+        if (part.length <= 80 && node.closest('nav,footer,[role=navigation],[role=menu]')) navigation.push(texts.length);
         texts.push(part);
         size += part.length;
       }
     }
-    for (const {node,result} of ready) draw(node,result);
+    for (const {node,result,text} of ready) draw(node,result,text);
     if (!texts.length) return report(s);
+    submit(s,texts,navigation);
+  }
+  function submit(s,texts,navigation,selection = null) {
     s.busy = true;
+    s.activeSelection = selection;
     report(s);
     if (!s.port) {
       const port = s.port = chrome.runtime.connect({name:'reader'});
@@ -400,7 +506,31 @@
         if (session !== s || s.port !== port) return;
         s.busy = false;
         if (r.cloudBlocked) s.cloudBlocked = true;
+        s.hits += r.hits || 0;
+        if (r.hits !== s.pending.length) s.batches++;
+        const selected = s.activeSelection;
+        s.activeSelection = null;
+        if (selected) {
+          s.source = r.source || s.source;
+          if (s.selection === selected) {
+            const value = r.translations?.[0];
+            s.preview.textContent = value || r.error || '没有译文，请重新划选';
+            if (value) {
+              s.cache.set(selected.text,{value,source:r.source});
+              if (s.cache.size > 500) s.cache.delete(s.cache.keys().next().value);
+            }
+          }
+          report(s);
+          schedule();
+          return;
+        }
         if (r.error || r.translations?.length !== s.pending.length) {
+          if (s.pending.length > 4 && (!r.error || r.error.includes('格式不完整'))) {
+            s.limit = 4;
+            schedule();
+            return;
+          }
+          if (s.pick) { report(s); schedule(); return; }
           s.error = r.error || '译文不完整';
           report(s);
           return;
@@ -412,9 +542,9 @@
       });
     }
     s.pending = texts;
-    s.port.postMessage({texts,mode:s.mode,cloudBlocked:!!s.cloudBlocked});
+    s.port.postMessage({texts,navigation,mode:s.mode,cloudBlocked:!!s.cloudBlocked});
   }
-  function start(mode,scope) {
+  function start(mode,scope,paused=false) {
     if (session?.mode === mode && samePage(session)) {
       if (session.scope !== scope) {
         // 切换阅读范围保留授权、已发送请求和结果缓存。
@@ -429,20 +559,30 @@
     }
     const cloudBlocked = session?.cloudBlocked;
     end();
-    const s = session = {mode,scope,cloudBlocked,url:location.href,rendered:new Map(),cache:new Map(),events:new AbortController()};
+    const s = session = {mode,scope,paused,batches:0,hits:0,cloudBlocked,url:location.href,rendered:new Map(),cache:new Map(),events:new AbortController()};
     controls(s);
     const opt = {passive:true,signal:s.events.signal};
     for (const type of ['resize','visibilitychange']) window.addEventListener(type,schedule,{...opt,capture:true});
+    for (const type of ['pointerover','pointerout','focusin','focusout','transitionend','animationend','toggle']) {
+      document.addEventListener(type,e=>{
+        if (e.target.closest?.(menus + ',details,[aria-expanded],a,button') && !s.paused) menuChanged(s);
+      },{...opt,capture:true});
+    }
+    window.addEventListener('scroll',()=>{
+      clearTimeout(s.scrollTimer);
+      s.scrollTimer = setTimeout(()=>{s.scrollTimer=null; schedule();},110);
+    },{...opt,capture:true});
     window.addEventListener('pagehide',end,opt);
     watch(s);
     schedule();
   }
   chrome.runtime.onMessage.addListener(({action,mode,scope},sender,reply) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return;
+    if (action === 'tools' && !session) start(mode,scope,true);
     if (action === 'go') start(mode,scope);
     if (action === 'stop') end();
     if (action === 'toggle' && session) toggle(session);
     const s = session;
-    reply(s ? {mode:s.mode,scope:s.scope,paused:s.paused,error:s.error,message:[s.message,s.source].filter(Boolean).join(' · ')} : null);
+    reply(s ? {mode:s.mode,scope:s.scope,batches:s.batches,hits:s.hits,pick:s.pick,paused:s.paused,error:s.error,message:[s.message,s.source].filter(Boolean).join(' · ')} : null);
   });
 })();

@@ -1,5 +1,50 @@
 // 仅接受本扩展在普通网页顶层创建的连接。页面不能指定进程、网址或模型接口。
 const host = 'com.speaknatural.reader';
+// 只缓存用户勾选站点的短导航译文。索引不包含原句、页面路径或查询参数。
+const week = 7 * 86400000;
+async function cacheKey(mode, text) {
+  const bytes = new TextEncoder().encode(mode + '\n' + text);
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), n=>n.toString(16).padStart(2,'0')).join('');
+}
+let writes = Promise.resolve();
+function update(task) {
+  writes = writes.then(task).catch(()=>{});
+  return writes;
+}
+chrome.runtime.onMessage.addListener((m,s,reply)=>{
+  if (s.url !== chrome.runtime.getURL('popup.html') || !/^navigation:https?:/.test(m.cacheSite)) return;
+  const key = m.cacheSite;
+  update(()=>m.enable ? chrome.storage.local.set({[key]:{}}) : chrome.storage.local.remove(key)).then(()=>reply(true));
+  return true;
+});
+async function readCache(key, request) {
+  const entries = (await chrome.storage.local.get(key))[key];
+  if (!entries) return {};
+  const matches = {};
+  const keys = [];
+  for (const i of request.navigation || []) {
+    const text = request.texts[i];
+    if (!text || text.length > 80) continue;
+    const id = await cacheKey(request.mode, text);
+    keys.push([i,id]);
+    const item = entries[id];
+    if (item && item.time > Date.now()-week) matches[i] = item.value;
+  }
+  return {matches,keys};
+}
+function remember(key, keys, translations) {
+  update(async()=>{
+    const entries = (await chrome.storage.local.get(key))[key];
+    if (!entries) return;
+    for (const [i,id] of keys) {
+      const value = translations[i];
+      if (value && value.length <= 160 && !(entries[id]?.time > Date.now()-week)) entries[id] = {value,time:Date.now()};
+    }
+    const recent = Object.entries(entries).filter(([,v])=>v.time>Date.now()-week).slice(-200);
+    await chrome.storage.local.set({[key]:Object.fromEntries(recent)});
+  });
+}
 chrome.runtime.onConnect.addListener(client => {
   const s = client.sender;
   if (s.id !== chrome.runtime.id || !s.tab || s.frameId !== 0 ||
@@ -7,16 +52,30 @@ chrome.runtime.onConnect.addListener(client => {
     client.disconnect();
     return;
   }
-  let channel, timer, busy = false;
+  const key = 'navigation:' + new URL(s.url).origin;
+  let channel, timer, pending, hold = false, busy = false, closed = false;
   function close() {
     clearTimeout(timer);
     channel?.disconnect();
     channel = null;
   }
-  client.onDisconnect.addListener(close);
-  client.onMessage.addListener(request => {
+  client.onDisconnect.addListener(()=>{closed=true; close();});
+  client.onMessage.addListener(async request => {
     if (busy || !['local','follow','cloud'].includes(request.mode) || !Array.isArray(request.texts)) return;
     clearTimeout(timer);
+    busy = true;
+    const cache = request.navigation?.length ? await readCache(key,request).catch(()=>({})) : {};
+    if (closed) return;
+    const matches = cache.matches || {};
+    const texts = request.texts.filter((_,i)=>!matches[i]);
+    const hits = request.texts.length - texts.length;
+    if (!texts.length) {
+      busy = false;
+      client.postMessage({translations:request.texts.map((_,i)=>matches[i]),hits,source:'本站缓存'});
+      if (channel && !hold) timer = setTimeout(close,20000);
+      return;
+    }
+    pending = {request,matches,hits,keys:cache.keys};
     if (!channel) {
       channel = chrome.runtime.connectNative(host);
       channel.onDisconnect.addListener(() => {
@@ -28,13 +87,20 @@ chrome.runtime.onConnect.addListener(client => {
       channel.onMessage.addListener(response => {
         clearTimeout(timer);
         busy = false;
+        const {request,matches,hits,keys} = pending;
+        if (response.translations && hits + response.translations.length === request.texts.length) {
+          let j = 0;
+          response.translations = request.texts.map((_,i)=>matches[i] || response.translations[j++]);
+          response.hits = hits;
+          if (keys?.length) remember(key,keys,response.translations);
+        }
         client.postMessage(response);
         // 获准的云端客户端只在本次阅读中复用。无凭据或本地模式空闲后释放。
-        if (!response.holdSession) timer = setTimeout(close, 20000);
+        hold = !!response.holdSession;
+        if (!hold) timer = setTimeout(close, 20000);
       });
     }
-    busy = true;
-    channel.postMessage(request);
+    channel.postMessage({texts,mode:request.mode,cloudBlocked:request.cloudBlocked});
     timer = setTimeout(() => {
       close();
       busy = false;

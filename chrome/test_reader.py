@@ -27,13 +27,20 @@ class ReaderPageTests(unittest.TestCase):
             <footer><a href="#">Learn English</a></footer>""")
         page.evaluate("""() => {
           window.sent = [];
+          window.batches = [];
+          const attach = Element.prototype.attachShadow;
+          Element.prototype.attachShadow = function(opts){
+            const root=attach.call(this,opts);
+            if(this.style.position==='fixed') window.toolbox=root;
+            return root;
+          };
           window.chrome = {runtime:{id:'test',onMessage:{addListener(f){window.action=f}},
             connect(){
               let reply;
               return {onDisconnect:{addListener(){}}, onMessage:{addListener(f){reply=f}},
                 disconnect(){}, postMessage(m){
-                  sent.push(...m.texts);
-                  setTimeout(()=>reply({translations:m.texts.map(t=>'示例译文'),source:'测试'}),5);
+                  batches.push(m.texts); sent.push(...m.texts);
+                  setTimeout(()=>reply({translations:m.texts.map(t=>'示例译文'),source:'测试'}),window.delay || 5);
                 }};
             }},storage:{local:{async get(){return {}},set(){}}}};
         }""")
@@ -87,6 +94,121 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_function("document.querySelectorAll('footer a > span').length===2")
         self.assertEqual(p.locator('footer p > span').count(), 0)
 
+
+    def test_hover_switch_and_return(self):
+        p = self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate("""() => {
+          document.body.insertAdjacentHTML('afterbegin', `<style>
+           nav section { position:absolute;top:42px;visibility:hidden }
+           nav div:hover section { visibility:visible }
+           nav div {display:inline-block;padding:8px}
+          </style><nav><div id="a">Partners<section><a href="#">Industry partnerships</a></section></div>
+          <div id="b">Study<section><a href="#"><div>Study overview</div></a></section></div></nav>`);
+        }""")
+        p.hover('#a')
+        p.wait_for_selector('#a a > span')
+        p.hover('#b')
+        self.assertFalse(p.locator('#a a > span').is_visible())
+        p.wait_for_selector('#b a > span')
+        p.mouse.move(800,600)
+        p.wait_for_selector('#b a > span',state='detached')
+        p.hover('#a')
+        p.wait_for_selector('#a a > span')
+        self.assertEqual(p.evaluate("sent.filter(x=>x==='Industry partnerships').length"),1)
+
+    def test_late_menu_and_batches(self):
+        p = self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate("""() => {
+          window.delay = 350;
+          document.body.insertAdjacentHTML('afterbegin','<nav>'+Array.from({length:16},(_,i)=>
+            '<a href="#">Option '+i+'</a>').join(' ')+'</nav>');
+        }""")
+        p.wait_for_function("sent.includes('Option 0')")
+        p.evaluate("document.querySelector('nav').style.visibility='hidden'")
+        p.wait_for_timeout(500)
+        self.assertEqual(p.locator('nav a > span').count(),0)
+        p.evaluate("document.querySelector('nav').style.visibility='visible'")
+        p.wait_for_function("document.querySelectorAll('nav a > span').length===16")
+        self.assertEqual(p.evaluate("batches.filter(b=>b.some(t=>t.startsWith('Option '))).map(b=>b.length)"),[8,8])
+
+    def test_pick_only(self):
+        p = self.page
+        p.wait_for_selector('footer a > span')
+        def click(label):
+            pos = p.evaluate("""label=>{
+              const b=[...toolbox.querySelectorAll('button')].find(b=>b.textContent===label);
+              const r=b.getBoundingClientRect();
+              return [r.x+r.width/2,r.y+r.height/2];
+            }""",label)
+            p.mouse.click(*pos)
+        click('划词')
+        p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<p id="new">Unique wording here</p>')""")
+        p.locator('#new').dblclick(position={'x':15,'y':8})
+        p.wait_for_function("sent.includes('Unique') && toolbox.textContent.includes('示例译文')")
+        self.assertFalse(p.evaluate("sent.includes('Unique wording here')"))
+        click('退出划词')
+        p.wait_for_selector('#new > span')
+
+    def test_tools_do_not_translate(self):
+        p = self.page
+        p.evaluate("""() => {
+          action({action:'stop'},{id:'test'},()=>{});
+          sent.length=0;
+          action({action:'tools',mode:'local',scope:'full'},{id:'test'},()=>{});
+        }""")
+        p.wait_for_timeout(300)
+        self.assertEqual(p.evaluate('sent'),[])
+        self.assertTrue(p.evaluate("toolbox.textContent.includes('划词')"))
+
+    def test_popup_locked(self):
+        p = self.page
+        folder = Path(__file__).parent/'extension'
+        p.set_content((folder/'popup.html').read_text(encoding='utf8'))
+        p.evaluate("""() => {
+          window.chrome={
+            tabs:{query:async()=>[{id:1,url:'https://example.org'}],sendMessage:async()=>null},
+            runtime:{sendNativeMessage:async()=>({cloud:false,reason:'尚未启用密钥'})},
+            storage:{local:{get:async()=>({mode:'cloud'})}},
+            scripting:{executeScript:async()=>{}}
+          };
+        }""")
+        p.add_script_tag(content=(folder/'popup.js').read_text(encoding='utf8'))
+        p.wait_for_selector('#go:enabled')
+        self.assertTrue(p.locator('#cloud').is_disabled())
+        self.assertEqual(p.locator('#local').get_attribute('aria-pressed'),'true')
+        self.assertNotIn('划词',p.locator('body').inner_text())
+
+    def test_site_cache(self):
+        p = self.page
+        # 使用空白本地文件页提供安全上下文，消息和存储均为模拟。
+        p.goto((Path(__file__).parent/'extension'/'manifest.json').resolve().as_uri())
+        p.evaluate("""() => {
+          window.store = {'navigation:https://example.org':{}};
+          window.calls = [];
+          window.chrome={runtime:{
+            id:'test',onMessage:{addListener(){}},onConnect:{addListener(f){window.connect=f}},
+            connectNative(){return {
+              onDisconnect:{addListener(){}},onMessage:{addListener(f){window.answer=f}},
+              postMessage(m){calls.push(m.texts); answer({translations:m.texts.map(t=>'译'+t)})}
+            }}
+          },storage:{local:{get:async()=>store,set:async data=>Object.assign(store,data)}}};
+        }""")
+        p.add_script_tag(content=(Path(__file__).parent/'extension'/'worker.js').read_text(encoding='utf8'))
+        result = p.evaluate("""async()=>{
+          const replies=[];
+          connect({name:'reader',sender:{id:'test',tab:{},frameId:0,url:'https://example.org/'},
+            onDisconnect:{addListener(){}},onMessage:{addListener(f){window.translate=f}},
+            postMessage(m){replies.push(m.translations)}});
+          await translate({mode:'local',texts:['Menu','First'],navigation:[0]});
+          await writes;
+          await translate({mode:'local',texts:['Menu','Next'],navigation:[0]});
+          await translate({mode:'local',texts:['Menu'],navigation:[0]});
+          return {calls,replies};
+        }""")
+        self.assertEqual(result['calls'],[['Menu','First'],['Next']])
+        self.assertEqual(result['replies'],[['译Menu','译First'],['译Menu','译Next'],['译Menu']])
 
 if __name__ == '__main__':
     unittest.main()
