@@ -14,9 +14,15 @@ MODULES = ('default', 'word', 'chat', 'practice', 'parse', 'archive')
 _lock = threading.RLock()
 
 
+def default_model():
+    """首次安装与本地自动推荐共用同一型号。"""
+    apple = platform.system() == 'Darwin' and platform.machine().lower() in ('arm64', 'aarch64')
+    return 'qwen3.5:4b-mlx' if apple else 'qwen3.5:4b'
+
+
 def rank(name):
     """同等条件优先推荐 4B，小内存设备避免自动加载最大的模型。"""
-    apple = platform.system() == 'Darwin' and platform.machine().lower() in ('arm64', 'aarch64')
+    apple = default_model().endswith('-mlx')
     lower = name.lower()
     mlx = bool(re.search(r'(^|[/:._-])mlx($|[/:._-])', lower))
     size = re.search(r'(\d+(?:\.\d+)?)b\b', lower)

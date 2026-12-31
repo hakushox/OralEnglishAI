@@ -74,7 +74,7 @@ body {
 .mast, .mast strong, .nav button, #book-link { display: flex; align-items: center; gap: 9px; }
 .mast { justify-content: space-between; border-bottom: 2px solid var(--text); padding: 17px 0 14px; }
 .mast strong { font: bold 24px var(--serif); letter-spacing: -1px; }
-.monogram { width:40px; height:40px; flex:none; }
+.monogram { width:46px; height:46px; flex:none; }
 .palette {margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-3);}
 #theme {font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px;}
 #book-link {margin-left:12px;}
@@ -82,7 +82,7 @@ body {
   .palette span {display:none;}
   .mast {flex-wrap:wrap;gap:5px;}
   .mast #book-link {margin-left:0;font-size:0;gap:0;width:32px;justify-content:center;}
-  .monogram {width:33px;height:33px;}
+  .monogram {width:38px;height:38px;}
   #theme {padding:5px;font-size:12px;}
 }
 .mast, .nav, .featured h2 { user-select: none; }
@@ -1051,7 +1051,15 @@ button[aria-busy=true] { color: var(--accent); }
 #system-panel a { text-decoration:none; }
 #system-panel [hidden], #restart-note[hidden] { display:none; }
 #restart-note { padding:14px; background:var(--accent-bg); color:var(--accent); }
-.version-line { text-align:center; margin:28px auto; }
+.version-line {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  max-width:1120px; margin:0 auto 22px; padding:0 min(5%,54px);
+}
+#version-label { text-align:left; padding:3px 0; line-height:1.5; }
+@media (max-width:600px) {
+  .version-line { padding-inline:15px; }
+  #version-label { flex:none; max-width:40%; }
+}
 .version-line button { color:var(--text-4); font-size:12px; }
 #system-open { font-size:13px; }
 @media (max-width:600px) {
@@ -1060,7 +1068,7 @@ button[aria-busy=true] { color: var(--accent); }
 }
 
 /* 模型策略与每次回答的实际来源分开展示。 */
-#route-now { appearance:none; background:transparent; border:0; cursor:pointer; display:block; max-width:100%; overflow-wrap:anywhere; margin:9px 0 0 auto; padding:3px 0; color:var(--text-3); font:12px/1.5 var(--font); }
+#route-now { appearance:none; background:transparent; border:0; cursor:pointer; display:block; max-width:100%; overflow-wrap:anywhere; margin:0 0 0 auto; text-align:right; padding:3px 0; color:var(--text-3); font:12px/1.5 var(--font); }
 #route-now[hidden] { display:none; }
 #route-now:hover, .route-reason, #system-panel #route-status { color:var(--accent-text); }
 #route-modes { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; padding:4px;

@@ -7,6 +7,8 @@
 
 ## 现在的状态
 
+- v2.3.1 默认智能、云端优先，首次下载与本地推荐统一为苹果芯片 qwen3.5:4b-mlx、Windows qwen3.5:4b。保留用户偏好。预计来源位于页脚版本号右侧，设置中提示向管理员索要 API Key。
+
 - v2.3.0 按用户授权，浏览器和安装版模型策略统一由 web/routing.py 读取 SAVE_DIR/model-routing.json。无配置默认智能，原表达批改的本地优先偏好保留到用户首次选择新策略。仅本地、仅云端不允许跨端兜底。按模块可为五个模块选择智能、本地优先、仅本地或仅云端，支持指定云端平台或模型。本地模型名沿用 local-models.json。策略文件解析失败时限制为仅本地并提示重选。
 - web/static/routing.js 显示当前策略和预计来源，回答角标显示实际模型与切换原因，保留原云端额度悬停。仅本地模式停用联网实时字幕和 Edge 朗读，仅尝试设备本地英语语音，Whisper 仍按需启用。划词和长难句共性分析使用发起模块的策略。模型策略对新请求生效，已发出的请求不撤回。设置不导入开发密钥。
 
@@ -15,7 +17,7 @@
 
 - v2.2.1 修复安装版把本地模型写死为 qwen3.5:4b 的问题。web/models.py 读取本机 Ollama 的 tags 和 show，根据能力排除向量及远程模型，旧服务无能力字段时按名称筛选。苹果芯片优先 MLX，其余平台优先普通版。默认和分模块选择保存在 SAVE_DIR/local-models.json，已选模型暂不可用时依次回退到默认、自动推荐，不覆盖偏好。表达批改使用 JSON 模式，区分连接、配置、调用和格式问题，回答角标保留 -mlx。
 - 设置支持 Groq、Cloudflare 及其账户 ID。web/credentials.py 仅用 keyring 的 Mac 钥匙串或 Windows 凭据管理器，按平台单独保存、替换和移除，禁止在页面回显或回退到明文文件。源码版仍可使用原配置。测试通过模拟凭据验证保存和删除，不触碰个人密钥。运行回归测试使用 venv/bin/python -B -m unittest web.test_learning web.test_release。
-- 页首猫头鹰使用透明的 web/static/logo.svg，去掉背景，常规宽度 40px，窄屏 33px。应用图标和标签页图标保留原配色。
+- 页首猫头鹰使用透明的 web/static/logo.svg，去掉背景，常规宽度 46px，窄屏 38px。应用图标和标签页图标保留原配色。
 
 - v2.2.0 按本轮授权改为 pywebview 独立窗口。安装版由 web/desktop.py 在主线程管理窗口，本机服务在工作线程。关窗即退出，设置退出和更新也会关窗，重复启动通过受保护的 /api/activate 唤起原窗口。Mac 使用 WebKit，Windows 使用 WebView2，缺失时询问是否打开微软下载页。web/mac_menu.py 仅留作历史参考。源码 run_web.py 仍使用浏览器，BROWSER=true 用于无界面检查。日志位置为 macOS ~/Library/Logs/SpeakNatural 或 Windows %LOCALAPPDATA%/SpeakNatural。
 - 学习档案目录不变。独立窗口和外部浏览器的本地偏好、草稿互不共享，首次使用默认墨黑金。Mac 已测试原生关闭与端口释放、重复启动、服务退出、签名和录音接口可用性。未实际录音，Windows 安装包已解包检查，仍需 x64 和 ARM64 真机验证。

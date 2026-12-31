@@ -34,7 +34,6 @@
   </nav>
 
   <!-- 环境提示条：语音模型在下载 / 没装 ollama。没话说时完全不占位置 -->
-  <button id="route-now" data-tip="查看当前模块的模型策略，点此更改" hidden></button>
   <div id="restart-note" hidden></div>
   <div id="sysbar"></div>
   <dialog id="system-panel">
@@ -77,6 +76,7 @@
     <section>
       <details id="cloud-settings">
         <summary>云端密钥 · Groq / Cloudflare</summary>
+        <p>没有密钥？请向管理员索要 API Key。</p>
         <p>只有策略允许云端时，才会向所选平台发送学习内容。选择自动时可能尝试多个已配置的平台。</p>
         <label class="model-line">平台<select id="cloud-name"><option value="groq">Groq</option><option value="cloudflare">Cloudflare</option></select></label>
         <p id="cloud-status" role="status"></p>
@@ -497,7 +497,10 @@
   <div id="toast"></div>
 
 </div>
-<footer class="version-line"><button id="version-label" data-tip="查看版本、启动时间和端口">SpeakNatural</button></footer>
+<footer class="version-line">
+  <button id="version-label" data-tip="查看版本、启动时间和端口">SpeakNatural</button>
+  <button id="route-now" data-tip="查看当前模块的模型策略，点此更改" hidden></button>
+</footer>
 <script src="/static/speech.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/review.js"></script>

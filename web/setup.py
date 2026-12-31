@@ -5,7 +5,6 @@ import threading
 import ollama
 from fastapi import APIRouter, Depends
 
-from ollama_setup import MODEL_KEYWORD
 from web import credentials, models, routing, runtime, store, stt
 
 router = APIRouter()
@@ -74,12 +73,13 @@ def cloud_credentials(payload: dict):
 
 def pull():
     global progress
+    model = models.default_model()
     try:
-        for row in local.pull(MODEL_KEYWORD, stream=True):
+        for row in local.pull(model, stream=True):
             total = row.get('total')
             percent = f" {int(100 * (row.get('completed') or 0) / total)}%" if total else ''
             progress = {'phase': 'pulling', 'message': '正在安装本地模型' + percent}
-        if MODEL_KEYWORD not in (detect() or {}):
+        if model not in (detect() or {}):
             raise RuntimeError()
         progress = {'phase': 'ready', 'message': '本地模型已就绪'}
     except Exception:
@@ -110,5 +110,5 @@ def environment():
     return {'stt': stt.status(), 'local_model': models.choose(available, prefs),
             'routing': routing.read(), 'legacy_order': not routing.path().exists(), 'cloud_models': routing.cloud_options(),
             'models': list(available), 'preferences': prefs, 'cloud': credentials.providers()[1],
-            'ollama': catalog is not None, 'model': MODEL_KEYWORD, 'pull': progress,
+            'ollama': catalog is not None, 'model': models.default_model(), 'pull': progress,
             'system': {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')}

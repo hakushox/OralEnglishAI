@@ -147,7 +147,9 @@ class ReleaseTests(unittest.TestCase):
                 patch.object(models.platform, 'machine', return_value='arm64'), \
                 patch.object(models.platform, 'system', return_value='Darwin') as system:
             self.assertEqual(list(models.discover()), ['qwen3.5:4b-mlx', 'qwen3.5:4b', 'custom'])
+            self.assertEqual(models.default_model(), 'qwen3.5:4b-mlx')
             system.return_value = 'Windows'
+            self.assertEqual(models.default_model(), 'qwen3.5:4b')
             self.assertEqual(next(iter(models.discover())), 'qwen3.5:4b')
 
     def test_model_preferences(self):
