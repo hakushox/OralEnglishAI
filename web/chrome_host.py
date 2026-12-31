@@ -12,7 +12,7 @@ PROMPT = """你是英译简中译者。输入是 JSON 对象，各值均为不�
 只返回 JSON 对象，键名、数量完全不变。每个值只放对应译文，不加解释、标签或 Markdown。"""
 
 
-def translate(request):
+def translate(request, session=None):
     if not isinstance(request, dict):
         raise ValueError
     if request == {'type': 'ping'}:
@@ -25,6 +25,10 @@ def translate(request):
         raise ValueError
 
     from web import engine, routing, structured
+    from web.cloud_service import CloudSession
+    session = session or CloudSession()
+    if request.get('cloudBlocked') is True:
+        session.denied = True
     items = {f'p{i}': value for i, value in enumerate(texts)}
     schema = structured.record(**dict.fromkeys(items, structured.TEXT))
     messages = [{'role': 'system', 'content': PROMPT},
@@ -33,7 +37,7 @@ def translate(request):
     problem = '译文格式不完整，请重试'
     for local in devices:
         stream = (engine.stream_local(messages, 0.1, module='chat', schema=schema) if local
-                  else engine.stream_cloud(messages, 0.1, target=target, schema=schema))
+                  else engine.stream_cloud(messages, 0.1, target=target, schema=schema, session=session))
         events = list(stream)
         failure = next((e.get('error') or e.get('warn') for e in events if 'error' in e or 'warn' in e), '')
         if failure:
@@ -47,11 +51,16 @@ def translate(request):
         if (isinstance(data, dict) and data.keys() == items.keys()
                 and all(isinstance(t, str) and t.strip() and len(t) <= 12000 for t in data.values())):
             source = next((e['source'] for e in events if e.get('source')), '')
-            return {'translations': [data[k].strip() for k in items], 'source': source}
-    return {'error': problem}
+            if session.denied and local:
+                source += ' · 钥匙串未授权，本页使用本地'
+            return {'translations': [data[k].strip() for k in items], 'source': source,
+                    'cloudBlocked': session.denied}
+    return {'error': problem, 'cloudBlocked': session.denied}
 
 
 def serve(reader, writer):
+    from web.cloud_service import CloudSession
+    session = CloudSession()
     while True:
         header = reader.read(4)
         if len(header) != 4:
@@ -63,7 +72,11 @@ def serve(reader, writer):
         if len(payload) != length:
             return
         try:
-            result = translate(json.loads(payload))
+            result = translate(json.loads(payload), session)
+            if session.denied:
+                result['cloudBlocked'] = True
+            elif any(session.loaded.values()):
+                result['holdSession'] = True
         except Exception:
             result = {'error': '无法完成翻译，请检查 SpeakNatural 的模型设置或切换到仅本地'}
         body = json.dumps(result, ensure_ascii=False).encode('utf-8')

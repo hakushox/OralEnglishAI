@@ -39,3 +39,44 @@ class ReaderTests(unittest.TestCase):
             self.assertIn('error', result)
             plan.assert_called_once_with('chat')
             local.assert_not_called()
+
+    def test_permission_denied_once(self):
+        from web.cloud_service import CloudSession
+        from web import credentials
+        request = {'mode': 'follow', 'texts': ['Hello']}
+        session = CloudSession()
+        with patch.object(credentials, 'vault') as vault, \
+                patch.object(routing, 'plan', return_value=((False,), 'groq')), \
+                patch.object(engine, 'stream_local') as local:
+            vault.return_value.get_password.side_effect = PermissionError()
+            for _ in range(3):
+                response = chrome_host.translate(request, session)
+                self.assertTrue(response['cloudBlocked'])
+                self.assertIn('授权', response['error'])
+            chrome_host.translate(dict(request, cloudBlocked=True), CloudSession())
+            vault.return_value.get_password.assert_called_once()
+            local.assert_not_called()
+
+    def test_smart_denied_local(self):
+        from web.cloud_service import CloudSession
+        from web import credentials
+        with patch.object(credentials, 'vault') as vault, \
+                patch.object(routing, 'plan', return_value=((False, True), '')), \
+                patch.object(engine, 'stream_local', return_value=[{'delta':'{"p0":"你好"}'}]):
+            vault.return_value.get_password.side_effect = PermissionError()
+            result = chrome_host.translate({'mode':'follow', 'texts':['Hi']}, CloudSession())
+            self.assertEqual(result['translations'], ['你好'])
+            self.assertTrue(result['cloudBlocked'])
+            vault.return_value.get_password.assert_called_once()
+
+    def test_shared_client(self):
+        from web.cloud_service import CloudSession
+        from unittest.mock import Mock
+        resolve = Mock(return_value=([dict(name='groq', client=Mock(), models=['test'])], {'groq':'saved'}))
+        session = CloudSession(resolve)
+        with patch.object(routing, 'plan', return_value=((False,), 'groq')), \
+                patch.object(engine, '_stream_clients', return_value=[{'delta':'{"p0":"你好"}'}]):
+            for _ in range(4):
+                result = chrome_host.translate({'mode':'follow','texts':['Hi']}, session)
+                self.assertEqual(result['translations'], ['你好'])
+            resolve.assert_called_once_with(only='groq')

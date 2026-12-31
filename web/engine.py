@@ -31,9 +31,11 @@ local = ollama.Client(host=models.HOST, timeout=120, trust_env=False)
 
 # ---------- 云端 ----------
 
-def _combos():
+def _combos(providers=None):
     """把 PROVIDERS 拍平成 [(供应商名, client, 模型名), ...]，按配置顺序轮询"""
-    return [(p['name'], p['client'], m) for p in credentials.providers()[0] for m in p['models']]
+    if providers is None:
+        providers = credentials.providers()[0]
+    return [(p['name'], p['client'], m) for p in providers for m in p['models']]
 
 
 _start = 0   # 上次成功的位置，下次从这儿开始，避免每次都从挂掉的那家试起
@@ -63,7 +65,26 @@ def source_label(name, model, headers):
     return ' · '.join(parts)
 
 
-def stream_cloud(messages, temperature=0.2, *, schema=None, target=''):
+def stream_cloud(messages, temperature=0.2, *, schema=None, target='', session=None):
+    # 桌面端沿用单次读取。长会话按需请求下一家，已经输出正文后不跨平台拼接。
+    if session is None:
+        yield from _stream_clients(_combos(), messages, temperature, schema, target)
+        return
+    failure = '没有可用的云端密钥，请在设置中配置 Groq 或 Cloudflare'
+    for providers in session.groups(target):
+        for event in _stream_clients(_combos(providers), messages, temperature, schema, target):
+            if 'error' in event:
+                failure = event['error']
+                break
+            yield event
+        else:
+            return
+    if session.denied:
+        failure = '未获钥匙串授权，本页已暂停云端访问。可切换仅本地，或结束翻译后重新授权。'
+    yield {'error': failure}
+
+
+def _stream_clients(combos, messages, temperature, schema, target):
     """按顺序尝试每个供应商/模型，第一个能吐出内容的就用它。
 
     **为什么吐字之后就不再换供应商**：内容一旦 yield 给前端就收不回来了。
@@ -73,7 +94,6 @@ def stream_cloud(messages, temperature=0.2, *, schema=None, target=''):
     一旦开始 yield 就锁定这家，中途断了只补一条 warn。
     """
     global _start
-    combos = _combos()
     if target:
         combos = [(name, client, model) for name, client, model in combos
                   if target in (name, name + '/' + model)]

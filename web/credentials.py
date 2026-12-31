@@ -48,13 +48,13 @@ def change(payload):
     return {'ok': True}
 
 
-def providers():
+def providers(*, only=None):
     """按请求生成客户端副本，不改动终端版的共享客户端和密钥。"""
     result, states = [], {}
     with _lock:
         for provider in review.PROVIDERS:
             name, client = provider['name'], provider['client']
-            if name not in NAMES:
+            if name not in NAMES or (only and name != only):
                 continue
             state = 'empty'
             try:
@@ -69,6 +69,10 @@ def providers():
                     state = 'saved'
             except Exception:
                 state = 'locked'
+                if only:
+                    # 扩展用户已拒绝，不能继续使用源码中的同名密钥。
+                    states[name] = state
+                    break
             if client.api_key and 'PLACEHOLDER-NO-CLOUD-KEY' not in client.api_key:
                 result.append(dict(provider, client=client))
                 if state != 'saved':
