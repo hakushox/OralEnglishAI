@@ -144,7 +144,13 @@ async function inspectRuntime() {
       label.textContent = $('#system-version').textContent = 'SpeakNatural ' + now.version + (now.installed ? '' : ' · 源码版');
       label.dataset.tip = '启动时间 ' + now.started + '\n端口 ' + location.port;
       checkEnv();
-      if (now.installed) checkUpdate();
+      const panel = new URLSearchParams(location.search).get('panel');
+      if (panel === 'settings' || panel === 'updates') {
+        settings.showModal();
+        if (panel === 'updates') $('#update-check').scrollIntoView({block:'nearest'});
+        history.replaceState(null, '', location.pathname);
+      }
+      if (now.installed || panel === 'updates') checkUpdate();
       else $('#update-state').textContent = '源码版通过 Git 更新。';
     }
     const restarted = runtimeInfo.instance !== now.instance;

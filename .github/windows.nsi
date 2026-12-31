@@ -28,7 +28,7 @@ FunctionEnd
 
 Function OpenApp
   SetOutPath "$INSTDIR\v${VERSION}"
-  Exec '"$OUTDIR\python.exe" -B "$OUTDIR\run_web.py"'
+  Exec '"$OUTDIR\pythonw.exe" -B "$OUTDIR\run_web.py"'
 FunctionEnd
 
 Section "安装 SpeakNatural"
@@ -36,7 +36,7 @@ Section "安装 SpeakNatural"
   SetOutPath "$INSTDIR\v${VERSION}"
   File /r "payload\*"
   ClearErrors
-  ExecWait '"$OUTDIR\python.exe" -B -c "from web.server import app"' $0
+  ExecWait '"$OUTDIR\pythonw.exe" -B -c "from web.server import app"' $0
   IfErrors failed
   IntCmp $0 0 ready
   failed:
@@ -46,8 +46,8 @@ Section "安装 SpeakNatural"
     SetErrorLevel 1
     Abort
   ready:
-  CreateShortcut "$SMPROGRAMS\SpeakNatural.lnk" "$OUTDIR\python.exe" '-B "$OUTDIR\run_web.py"' "$OUTDIR\icon.ico"
-  CreateShortcut "$DESKTOP\SpeakNatural.lnk" "$OUTDIR\python.exe" '-B "$OUTDIR\run_web.py"' "$OUTDIR\icon.ico"
+  CreateShortcut "$SMPROGRAMS\SpeakNatural.lnk" "$OUTDIR\pythonw.exe" '-B "$OUTDIR\run_web.py"' "$OUTDIR\icon.ico"
+  CreateShortcut "$DESKTOP\SpeakNatural.lnk" "$OUTDIR\pythonw.exe" '-B "$OUTDIR\run_web.py"' "$OUTDIR\icon.ico"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "SpeakNatural"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"

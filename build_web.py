@@ -54,7 +54,8 @@ def build():
         sys.executable, '-m', 'PyInstaller',
         '--clean', '--noconfirm',
         '--name', NAME,
-        '--console',                       # 保留终端窗口：模型下载进度和报错都靠它
+        '--noconsole' if os.name == 'nt' else '--console',
+        '--hidden-import', 'pystray._darwin' if sys.platform == 'darwin' else 'pystray._win32',
         '--icon', ICON,
         '--add-data', f'web/static{SEP}web/static',
         'run_web.py',
@@ -75,13 +76,10 @@ def build():
 
 # ---------- macOS 的 .app 壳 ----------
 
-# 双击 .app 时执行的就是这个脚本。
-# 为什么不直接 exec 真正的程序：那样没有控制台，模型下载进度、端口提示、
-# 崩溃堆栈全都看不见，用户只会看到"点了没反应"。用 open -a Terminal 拉一个
-# 终端窗口起它 —— 跟仓库里那个手工 AppleScript 壳同一个思路，只是不用 osacompile。
+# 安装版直接进入菜单栏，错误提示和日志由 web/desktop.py 负责。
 LAUNCHER = """#!/bin/sh
 DIR=$(cd "$(dirname "$0")/../Resources/SpeakNatural" && pwd) || exit 1
-exec open -a Terminal "$DIR/SpeakNatural"
+exec "$DIR/SpeakNatural"
 """
 
 
@@ -120,6 +118,7 @@ def make_bundle(built):
             'CFBundleVersion': version,
             'LSMinimumSystemVersion': '11.0',
             'NSHighResolutionCapable': True,
+            'LSUIElement': True,
         }, f)
 
     # 临时签名（ad-hoc）。不是为了过公证 —— 没有开发者账号也做不到 ——

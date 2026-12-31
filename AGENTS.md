@@ -7,6 +7,8 @@
 
 ## 现在的状态
 
+- v2.1.0 按本轮授权修改启动、打包和浏览器版。安装版保留默认浏览器，Mac 菜单栏与 Windows 托盘使用 web/desktop.py。猫头鹰菜单可打开页面、设置、检查更新、查看日志和退出。日志保存在 macOS ~/Library/Logs/SpeakNatural 或 Windows %LOCALAPPDATA%/SpeakNatural。源码启动保留终端，BROWSER=true 跳过托盘及自动开页用于自动检查。Mac 已验证实际启动及退出，Windows 已核对安装包，仍需真机验证。
+
 - 发行构建在隔离的干净源码目录执行。Mac 使用占位 API_KEY.py 和 build_web.py --mac-installer，输出 Apple Silicon DMG。Windows 通过 build_web.py --windows-installer 调用 uv 和 NSIS，集成经校验的官方 Python 3.13 嵌入版和 x64 依赖。安装器名称与 web/updates.py 对应。端到端测试见 web/test_release.py 与 .github/check-package.cjs。
 
 - v2.0.0 按用户授权修改 run_web.py、build_web.py 和 web/。同一用户同一端口配置只启动一个进程，设置页可退出。版本与启动时间在页脚。设置可连接 Ollama、跳官网、确认下载 qwen3.5:4b。未配置密钥的发行版跳过占位云端。
@@ -99,14 +101,11 @@
 用户要的是能双击的东西，不是一个文件夹，CI 的 DMG 内也是它。
 
 **两个 .app 壳，别搞混**：`dist/SpeakNatural.app` 是 `build_web.py:make_bundle()`
-现生成的（Info.plist + 一个 `open -a Terminal` 的启动脚本），CI 和本机出的包因此一致；
+现生成的（Info.plist + 直接启动后台进程的脚本），CI 和本机出的包因此一致；
 仓库根目录那个 `SpeakNaturalLauncher.app` 是你手工 osacompile 的 AppleScript applet，
 被 `*.app` gitignore 挡着进不了 CI，现在只有 `--app` 参数会往里写，留着备用。
 
-启动脚本**不能直接 exec 真程序** —— 那样没有控制台，模型下载进度、端口提示、
-崩溃堆栈全看不见，用户只会看到「点了没反应」。打包后实测通过：
-首页 / 静态文件 / 档案与生词本读盘 / edge-tts 合成 / whisper 转写（av 解码 +
-onnxruntime VAD）/ 本地 ollama 纠正 / 云端 groq 追问。
+安装版不再打开终端。Mac 使用 LSUIElement 和菜单栏，Windows 快捷方式和安装后启动统一用 pythonw.exe。程序退出由本机服务和托盘联动，安装版启动失败弹窗提示日志路径。打包前按 requirements-web.txt 安装依赖，尤其是 pystray 和 Pillow。
 
 之前预见的几个坑，各自是这么处理的：
 

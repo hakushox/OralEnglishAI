@@ -23,3 +23,7 @@ faster-whisper==1.2.1      # 语音转写，连带 ctranslate2 / onnxruntime / a
 # review.py 和 save_path.py 顶层 import 了它们，不装起不来
 prompt_toolkit==3.0.52
 rich==15.0.0
+
+# 安装版的系统托盘与菜单栏
+pystray==0.19.5
+Pillow>=11,<14

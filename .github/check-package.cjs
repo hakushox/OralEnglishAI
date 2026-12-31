@@ -5,7 +5,7 @@ const {setTimeout: sleep} = require('node:timers/promises');
 
 async function check() {
   const win = process.platform === 'win32';
-  const executable = win ? resolve(process.env.SN_INSTALL_DIR, 'python.exe') : resolve('dist/SpeakNatural/SpeakNatural');
+  const executable = win ? resolve(process.env.SN_INSTALL_DIR, 'pythonw.exe') : resolve('dist/SpeakNatural/SpeakNatural');
   const args = win ? ['-B', resolve(process.env.SN_INSTALL_DIR, 'run_web.py')] : [];
   const app = spawn(executable, args, {
     stdio: 'inherit',

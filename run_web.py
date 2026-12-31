@@ -19,7 +19,9 @@ import socket
 import sys
 import threading
 
-import uvicorn
+from web import bundle
+
+DESKTOP = bundle.installed() and os.environ.get("BROWSER") != "true"
 
 # Windows 控制台默认是系统代码页（中文系统是 cp936），印不出 ⚠ 这类字符，
 # 直接抛 UnicodeEncodeError 把程序干掉 —— 而这个程序所有提示都是中文。
@@ -56,6 +58,7 @@ def pick_port(preferred=PORT, tries=20):
 
 
 def main():
+    import uvicorn
     from web.server import app          # 见文件头：必须真 import
 
     from web import runtime
@@ -64,12 +67,17 @@ def main():
             return
         url = f'http://{HOST}:{port}'
         print(f'SpeakNatural {runtime.VERSION} 已启动 → {url}  (Ctrl+C 退出)')
-        print('这个窗口是程序本体，关掉它程序就停了。')
+        if not DESKTOP:
+            print('这个窗口是程序本体，关掉它程序就停了。')
         server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level='warning'))
         runtime.shutdown = lambda: setattr(server, 'should_exit', True)
         threading.Thread(target=runtime.open_ready, args=(server, url), daemon=True).start()
         try:
-            server.run()
+            if DESKTOP:
+                from web import desktop
+                desktop.serve(server, url)
+            else:
+                server.run()
         except KeyboardInterrupt:
             pass
         print('已退出。')
@@ -79,10 +87,15 @@ if __name__ == '__main__':
     # 打包后的可执行文件如果 fork 子进程，没有这行会反复重启整个程序
     multiprocessing.freeze_support()
     try:
+        if DESKTOP:
+            from web import desktop
+            desktop.setup_log()
         main()
     except Exception as e:
-        # 打包版是双击启动的，异常直接退出的话窗口一闪就没了，什么也看不到
-        print(f'\n启动失败：{type(e).__name__}: {e}')
-        if getattr(sys, 'frozen', False):
-            input('按回车关闭…')
-        raise
+        if not DESKTOP:
+            raise
+        import traceback
+        traceback.print_exc()
+        reason = str(e) if isinstance(e, RuntimeError) else '程序未能正常启动。'
+        desktop.alert(f'{reason}\n请检查运行日志 {desktop.log_path()}')
+        sys.exit(1)
