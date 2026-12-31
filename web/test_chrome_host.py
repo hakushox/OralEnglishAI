@@ -80,3 +80,20 @@ class ReaderTests(unittest.TestCase):
                 result = chrome_host.translate({'mode':'follow','texts':['Hi']}, session)
                 self.assertEqual(result['translations'], ['你好'])
             resolve.assert_called_once_with(only='groq')
+
+    def test_cloud_respects_desktop_local_limit(self):
+        with patch.object(routing, 'plan', return_value=((True,), '')), \
+                patch.object(engine, 'stream_cloud') as cloud, patch.object(engine, 'stream_local') as local:
+            result = chrome_host.translate({'mode':'cloud', 'texts':['Hello']})
+            self.assertIn('仅允许本地', result['error'])
+            cloud.assert_not_called()
+            local.assert_not_called()
+
+    def test_cloud_never_falls_back(self):
+        with patch.object(routing, 'plan', return_value=((True, False), 'groq')), \
+                patch.object(engine, 'stream_cloud', return_value=[{'error':'额度不足'}]) as cloud, \
+                patch.object(engine, 'stream_local') as local:
+            result = chrome_host.translate({'mode':'cloud', 'texts':['Hello']})
+            self.assertEqual(result['error'], '额度不足')
+            self.assertEqual(cloud.call_args.kwargs['target'], 'groq')
+            local.assert_not_called()

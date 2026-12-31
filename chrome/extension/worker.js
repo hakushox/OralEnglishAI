@@ -15,7 +15,7 @@ chrome.runtime.onConnect.addListener(client => {
   }
   client.onDisconnect.addListener(close);
   client.onMessage.addListener(request => {
-    if (busy || !['local','follow'].includes(request.mode) || !Array.isArray(request.texts)) return;
+    if (busy || !['local','follow','cloud'].includes(request.mode) || !Array.isArray(request.texts)) return;
     clearTimeout(timer);
     if (!channel) {
       channel = chrome.runtime.connectNative(host);
