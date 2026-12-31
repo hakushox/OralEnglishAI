@@ -13,7 +13,7 @@
 
   <header class="mast">
     <strong><img class="monogram" src="/static/logo.svg" alt="">SpeakNatural</strong>
-    <button id="system-open" class="pill" data-tip="选择模型策略、配置云端密钥、启用语音或检查更新">设置与更新</button>
+    <button id="system-open" aria-label="设置与更新" class="pill" data-tip="选择模型策略、配置云端密钥、启用语音或检查更新">设置与更新</button>
     <label class="palette"><span>配色</span>
       <select aria-label="选择主题配色" id="theme">
         <option value="paper">原纸 · 自动</option>
@@ -176,18 +176,13 @@
           </div>
           <button class="pill acc" id="p-why-send" data-tip="结合前面的批改继续问">追问</button>
         </div>
-        <!-- 保存整段讨论：固定在线索末尾，不再是每轮角上一个小图标 -->
-        <div class="row" style="margin-top:14px">
-          <button class="pill acc big" id="p-save-note" data-tip="把上面整段讨论压成一条笔记存进这条记录 —— 追问过几轮就总结，不是只留最后一条回复">总结这段讨论，存进记录</button>
-        </div>
         <!-- 存完把实际存进去的内容显示出来，让用户能当场确认总结对不对 -->
         <div id="p-saved"></div>
       </div>
 
-      <!-- 「换一句」从阶段②就要有：有些句子不需要深入问。
-           以前它只在阶段④出现，不点「为什么这么改」就没有出路，是个死胡同。 -->
-      <div class="st2up row" style="margin-top:14px">
-        <button class="invite subtle restart" id="p-again" style="margin-left:auto" data-tip="清掉当前这一轮，回到输入框重新开始">换一句继续练<span class="chev">↻</span></button>
+      <div class="st2up result-actions">
+        <button class="pill note-action st4" id="p-save-note" data-tip="总结所有追问，补充到这条练习记录中">保存讨论笔记</button>
+        <button class="pill next-action" id="p-again" data-tip="回到输入框，开始下一句练习">换一句继续练</button>
       </div>
 
       <!-- 次级板块：跟单词页的「我的生词本」同一套 .section 规范。
@@ -269,11 +264,11 @@
             </div>
             <button class="pill acc" id="w-more-send" data-tip="基于上面的解析继续问，只答你问的这一点">追问</button>
           </div>
-          <div class="row" style="margin-top:14px">
-            <button class="pill acc big" id="w-save-note" data-tip="把讨论整理成一条生词笔记，同名时更新已有笔记">总结这个词，存进生词本</button>
-            <button class="invite subtle" id="w-next" data-tip="回到查词输入框" style="margin-left:auto">查下一个词<span class="chev">⌄</span></button>
-          </div>
           <div id="w-saved"></div>
+        </div>
+        <div class="result-actions">
+          <button class="pill note-action" id="w-save-note" data-tip="总结词条和追问，同名时更新已有笔记">存入生词本</button>
+          <button class="pill next-action" id="w-next" data-tip="返回输入框，查下一个词。未保存的讨论会清空">查下一个词</button>
         </div>
         <div class="row" style="margin-top:8px"><span class="hint" id="w-msg"></span></div>
       </div>
@@ -368,11 +363,11 @@
             </div>
             <button class="pill acc" id="s-more-send" data-tip="基于上面的分析继续问">追问</button>
           </div>
-          <div class="row" style="margin-top:14px">
-            <button class="pill acc big" id="s-save" data-tip="保留原句、主干和追问结论，存进档案">总结成复习笔记</button>
-            <button class="invite subtle restart" id="s-next" style="margin-left:auto" data-tip="清掉当前这一轮，回到输入框重新开始">换一句<span class="chev">↻</span></button>
-          </div>
           <div id="s-saved"></div>
+        </div>
+        <div class="result-actions">
+          <button class="pill note-action" id="s-save" data-tip="总结原句、主干和追问，存进档案">存为复习笔记</button>
+          <button class="pill next-action" id="s-next" data-tip="返回输入框，分析下一句。未保存的讨论会清空">分析下一句</button>
         </div>
         <div class="row" style="margin-top:8px"><span class="hint" id="s-msg"></span></div>
       </div>
@@ -409,8 +404,8 @@
     <div id="c-stage">
       <header class="ask-tools">
         <button id="history-toggle" class="pill" data-tip="展开或收起历史对话">☰ 历史</button>
-        <button id="c-clear" class="pill" data-tip="保留当前对话，另开一个话题">＋ 新对话</button>
-        <button id="c-save" class="pill" data-tip="提炼问题、关键边界和例句，另存进学习档案">存为笔记</button>
+        <button id="c-save" class="pill note-action" data-tip="提炼问题、关键边界和例句，另存进学习档案">存为笔记</button>
+        <button id="c-clear" class="pill next-action" data-tip="保留当前对话，另开一个话题">新对话</button>
       </header>
       <div id="workspace">
         <aside id="history">

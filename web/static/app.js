@@ -241,6 +241,20 @@ $$('.nav button').forEach((b) => {
   });
 });
 
+// 保存期间防止切换到下一条后，旧笔记写到新结果上。
+async function saveRound(button, url, body) {
+  const next = $('.next-action', button.parentElement);
+  const stage = button.closest('.stage');
+  stage.dataset.saving = 'true';
+  next.disabled = true;
+  try { return await post(url, body); }
+  finally { delete stage.dataset.saving; next.disabled = false; }
+}
+
+for (const button of $$('.next-action, .note-action')) {
+  button.addEventListener('click', () => button.blur());
+}
+
 /* ==================== 练习 ==================== */
 let state = { draft: '', revised: '' };
 
@@ -263,6 +277,7 @@ function resetStage() {
   stopSpeech();
   state = { draft: '', revised: '' };
   $('#p-input').value = '';
+  $('#p-why-input').value = '';
   $('#p-draft').innerHTML = '';
   $('#p-revised').innerHTML = '';
   $('#p-thread').innerHTML = '';
@@ -271,7 +286,7 @@ function resetStage() {
   msg('');
   $('#p-save').textContent = '等待批改';
   $('#p-save').disabled = false;
-  $('#p-save-note').textContent = '总结这段讨论，存进记录';
+  $('#p-save-note').textContent = '保存讨论笔记';
   $('#p-save-note').disabled = false;
   $('#p-saved').innerHTML = '';
   $('#p-deck').innerHTML = '';
@@ -298,6 +313,8 @@ async function correct() {
   $('#natural-title').textContent = state.scene + ' · 地道版';
   $('#p-src').textContent = '';
   delete $('#p-src').dataset.tip;
+  $('#p-again').disabled = true;
+  $('#p-again').classList.remove('pulse');
   $('#p-why').disabled = true;
   $('#p-input').value = '';
   setStage(2);
@@ -318,7 +335,7 @@ async function correct() {
   msg('');
   $('#p-save').textContent = '等待批改';
   $('#p-save').disabled = true;
-  $('#p-save-note').textContent = '总结这段讨论，存进记录';
+  $('#p-save-note').textContent = '保存讨论笔记';
   $('#p-save-note').disabled = false;
   let error, partial, origin;
   await stream('/api/practice/correct', { text, scene:state.scene, order:legacyOrder() }, m => {
@@ -348,6 +365,7 @@ async function correct() {
   if (state.draft === state.minimal) $('#min-title').textContent = '最小修改 · 与原句相同';
   if (state.minimal === state.revised) $('#natural-title').textContent += '（与最小修改相同）';
   rev.innerHTML = wrapWords(state.revised.split(/\s+/));
+  $('#p-again').disabled = false;
   $('#p-why').disabled = false;
   saveCorrection(attempt);
   if ($('#v-practice').classList.contains('on')) speak(rev, state.revised, $('#p-play-rev'));
@@ -430,7 +448,7 @@ async function askWhy(url, body, title) {
     return;
   }
   $('#p-save-note').disabled = false;
-  $('#p-save-note').textContent = '总结这段讨论，存进记录';
+  $('#p-save-note').textContent = '保存讨论笔记';
   setStage(4);                           // 读完了，追问框和保存按钮才一起滑进来
 }
 
@@ -439,11 +457,12 @@ $('#p-save-note').addEventListener('click', async (e) => {
   const label = btn.textContent;
   btn.textContent = '正在总结…';
   btn.disabled = true;
-  const r = await post('/api/practice/save-note', state);
+  const r = await saveRound(btn, '/api/practice/save-note', state);
   if (r.ok) {
     refreshTotal();
     refreshPracticeCount();
-    btn.textContent = r.summarized ? '✓ 已总结并存进记录' : '✓ 已存进记录';
+    btn.textContent = '✓ 已存入记录';
+    $('#p-again').classList.add('pulse');
     // 把实际存进去的那段话显示出来 —— 后端本来就返回了，之前前端丢掉了，
     // 等于让用户存了一段自己没读过的东西进档案
     $('#p-saved').innerHTML =
@@ -495,10 +514,21 @@ function bindSend(inputSel, buttonSel, handler) {
   const multiline = input.tagName === 'TEXTAREA';
   const fire = () => {
     const value = input.value.trim();
+    const stage = input.closest('.stage');
     if (!value || $(buttonSel).disabled) return;
+    if (stage?.dataset.saving) { toast('请等笔记保存完成'); return; }
     input.value = '';
     $(buttonSel).disabled = true;
-    Promise.resolve(handler(value)).finally(() => { $(buttonSel).disabled = false; });
+    const next = stage?.querySelector('.next-action');
+    const followup = ['#p-why-input', '#w-more', '#s-more'].includes(inputSel);
+    const save = followup && stage.querySelector('.note-action:enabled');
+    if (save) save.disabled = true;
+    if (next) next.disabled = true;
+    Promise.resolve(handler(value)).finally(() => {
+      $(buttonSel).disabled = false;
+      if (next) next.disabled = false;
+      if (save) save.disabled = false;
+    });
   };
   input.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.isComposing) return;
@@ -775,7 +805,7 @@ async function analyzeWord(word) {
   $('.wcard').classList.remove('ready');
   $('.wcard').classList.remove('savable');
   $('#w-next').classList.remove('pulse');
-  $('#w-save-note').textContent = '总结这个词，存进生词本';
+  $('#w-save-note').textContent = '存入生词本';
   $('#w-save-note').disabled = false;
   wordMsg('');
 
@@ -809,6 +839,8 @@ $('#w-cam').addEventListener('click', () => window.open(
   encodeURIComponent(wordState.word), '_blank'));
 
 $('#w-next').addEventListener('click', () => {
+  stopSpeech();
+  $('#w-more').value = '';
   wordSetStage(1);
   $('#w-next').classList.remove('pulse');
   window.scrollTo({top:0});
@@ -832,14 +864,14 @@ $('#w-save-note').addEventListener('click', async (e) => {
   const label = btn.textContent;
   btn.textContent = '正在总结…';
   btn.disabled = true;
-  const r = await post('/api/word/save-note', { word: wordState.word });
+  const r = await saveRound(btn, '/api/word/save-note', { word: wordState.word });
   if (!r.ok) {
     btn.textContent = label;
     btn.disabled = false;
     wordMsg(r.msg || '保存失败');
     return;
   }
-  btn.textContent = r.summarized ? '✓ 已总结并存入生词本' : '✓ 已存入生词本';
+  btn.textContent = '✓ 已存入生词本';
   collapseWordRounds();          // 存完了，前面的讨论过程收起来，留总结当结论
   $('#w-saved').innerHTML =
     `<div class="card slide-up" style="margin-top:12px">
@@ -1286,7 +1318,7 @@ async function showSavedWord(word) {
   // 等真的追问出新内容，savable 才加上（见 bindSend('#w-more') 那里）
   $('.wcard').classList.add('ready');
   $('.wcard').classList.remove('savable');
-  $('#w-save-note').textContent = '总结这个词，存进生词本';
+  $('#w-save-note').textContent = '存入生词本';
   $('#w-save-note').disabled = false;
   closeWordBook();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1313,7 +1345,7 @@ async function analyzeSentence(sentence) {
   $('#s-sentence').textContent = sentence;
   $('#s-thread').innerHTML = '';
   $('#s-saved').innerHTML = '';
-  $('#s-save').textContent = '总结成复习笔记';
+  $('#s-save').textContent = '存为复习笔记';
   $('#s-save').disabled = true;
   $('#s-more-send').disabled = true;
   $('#s-next').classList.remove('pulse');
@@ -1339,7 +1371,7 @@ async function analyzeSentence(sentence) {
     retry.textContent = '重新分析';
     retry.dataset.tip = '保留原句，再次请求完整分析';
     retry.className = 'pill';
-    retry.onclick = () => analyzeSentence(sentence);
+    retry.onclick = () => { $('#s-input').value = sentence; $('#s-go').click(); };
     md.append(retry);
   }
 }
@@ -1369,7 +1401,7 @@ bindSend('#s-more', '#s-more-send', async (question) => {
   if (raw.trim()) {
     md.innerHTML = mdToHtml(raw);
     stamp(md.parentElement, origin);
-    $('#s-save').textContent = '总结成复习笔记';
+    $('#s-save').textContent = '存为复习笔记';
     $('#s-save').disabled = false;
   }
 });
@@ -1378,7 +1410,7 @@ $('#s-save').addEventListener('click', async (e) => {
   const btn = e.target, label = btn.textContent;
   btn.textContent = '正在总结…';
   btn.disabled = true;
-  const r = await post('/api/parse/save', {});
+  const r = await saveRound(btn, '/api/parse/save', {});
   if (!r.ok) { btn.textContent = label; btn.disabled = false; parseMsg(r.msg || '保存失败'); return; }
   btn.textContent = '✓ 已存成笔记';
   $$('#s-thread .round').forEach((x) => x.classList.remove('open'));   // 过程收起，留总结
@@ -1398,6 +1430,8 @@ $('#s-save').addEventListener('click', async (e) => {
 });
 
 $('#s-next').addEventListener('click', () => {
+  stopSpeech();
+  $('#s-more').value = '';
   $('#s-stage').dataset.stage = '1';
   $('#s-next').classList.remove('pulse');
   $('#s-input').value = '';

@@ -508,6 +508,7 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 
 /* 追问等解析流完才出现，跟练习页一个逻辑 */
 .w-ready { display: none; }
+.wcard:not(.ready) .result-actions { display:none; }
 .wcard.ready .w-ready { display: block; animation: slideup 0.45s var(--ease) both; }
 
 /* 「总结这个词」只在有未存内容时出现：
@@ -645,21 +646,44 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
 
 .stars { color: var(--accent); font-size: 13px; letter-spacing: 1px; }
 
-/* 存完之后点亮「查下一个词」：告诉用户这一轮结束了，下一步在这儿 */
-.invite.pulse { color: var(--accent-text); }
-.invite.pulse .chev { animation: none; }
-.invite.pulse::before {
-  content: ''; position: absolute; inset: -6px -12px;
-  border-radius: 999px; border: 1px solid var(--accent-dim);
-  animation: ring 1.6s var(--ease) 3;
+/* 长文底部保留操作入口，滚过结果后随卡片离开。 */
+.result-actions {
+  position:sticky; bottom:0; z-index:4; display:flex; align-items:center; gap:8px;
+  padding:11px 0; margin-top:16px; border-top:1px solid var(--border);
+  background:var(--bg);
 }
-.invite { position: relative; }
-@keyframes ring {
-  0% { opacity: 0; transform: scale(0.94); }
-  40% { opacity: 1; }
-  100% { opacity: 0; transform: scale(1.06); }
+.pill.note-action {
+  color:var(--text-3); background:transparent; padding:8px 10px;
+  border:1px solid var(--border); border-radius:9px; min-height:38px;
 }
-
+.note-action:enabled::before {
+  content:""; width:14px; height:16px; background:currentColor;
+  clip-path:polygon(8% 0,92% 0,92% 100%,50% 76%,8% 100%,8% 0,18% 9%,18% 84%,50% 65%,82% 84%,82% 9%,18% 9%);
+}
+.pill.note-action:hover:enabled { background:var(--surface); color:var(--accent); border-color:currentColor; }
+.pill.note-action:disabled { opacity:.76; border-color:transparent; }
+.pill.next-action {
+  margin-left:auto; background:var(--accent); color:var(--accent-on);
+  font-size:14px; font-weight:600; border-radius:10px; min-height:40px;
+  padding:8px 16px; gap:10px; white-space:nowrap;
+}
+.pill.next-action::after { content:"→"; font:20px/1 var(--font); }
+.pill.next-action:hover:enabled { filter:brightness(1.08); box-shadow:0 3px 12px var(--shadow); }
+.pill.next-action:active:enabled { transform:scale(.97); }
+@media (prefers-reduced-motion:no-preference) {
+  .next-action:enabled::after { animation:nextHint .65s ease-in-out 2; transition:transform .18s; }
+  .next-action:hover::after { transform:translateX(3px); }
+  .next-action.pulse { animation:nextRing .85s ease-out 2; }
+}
+@keyframes nextHint { 50% { transform:translateX(5px); } }
+@keyframes nextRing {
+  from { box-shadow:0 0 0 1px color-mix(in srgb,var(--accent) 50%,transparent); }
+  to { box-shadow:0 0 0 8px transparent; }
+}
+@media(max-width:420px) {
+  .pill.next-action, .pill.note-action, #history-toggle { font-size:13px; padding-inline:9px; gap:5px; }
+  .ask-tools { gap:4px; }
+}
 
 .two-col { display: grid; grid-template-columns: 158px minmax(0, 1fr); gap: 22px; }
 .wlist button {
@@ -842,6 +866,13 @@ textarea::placeholder, input::placeholder { color: var(--text-5); }
   background: var(--surface-2); color: var(--accent-text);
   border: 1px solid var(--border); border-radius: 24px; box-shadow: 0 6px 28px #0004;
 }
+/* 朗读时避免遮住下一条与保存按钮。 */
+@media (min-width:700px) {
+  #sound-bar:not([hidden]) { right:50%; transform:translateX(50%); }
+}
+@media (max-width:699px) {
+  #sound-bar:not([hidden]) { bottom:74px; }
+}
 #speed, .choice { font: inherit; color: var(--text-2); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 5px; }
 button[aria-busy=true] { color: var(--accent); }
 
@@ -849,8 +880,8 @@ button[aria-busy=true] { color: var(--accent); }
 
 #v-chat { --muted: var(--text-3); }
 .ask-tools, .ask-answer footer, .ask-user footer, .word-actions { display: flex; flex-wrap: wrap; gap: 9px; }
-.ask-tools { margin-bottom: 14px; }
-#c-save, #c-send { margin-left: auto; }
+.ask-tools { margin-bottom:14px; align-items:center; }
+#c-send { margin-left: auto; }
 #workspace {
   display: grid; grid-template-columns: 225px minmax(0, 1fr);
   height: clamp(440px, calc(100dvh - 254px), 930px); gap: 30px;
@@ -1055,7 +1086,7 @@ button[aria-busy=true] { color: var(--accent); }
   display:flex; align-items:center; justify-content:space-between; gap:12px;
   max-width:1120px; margin:0 auto 22px; padding:0 min(5%,54px);
 }
-#version-label { text-align:left; padding:3px 0; line-height:1.5; }
+#version-label { background:none; cursor:pointer; border:0; text-align:left; padding:3px 0; line-height:1.5; }
 @media (max-width:600px) {
   .version-line { padding-inline:15px; }
   #version-label { flex:none; max-width:40%; }
@@ -1063,7 +1094,8 @@ button[aria-busy=true] { color: var(--accent); }
 .version-line button { color:var(--text-4); font-size:12px; }
 #system-open { font-size:13px; }
 @media (max-width:600px) {
-  .mast #system-open { order:4; font-size:12px; padding:5px 9px; }
+  .mast #system-open { order:4; font-size:0; padding:6px; gap:0; }
+  .mast #system-open::before { content:"⚙"; font:20px/1 var(--font); }
   #sysbar.on { flex-wrap:wrap; }
 }
 
