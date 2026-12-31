@@ -109,6 +109,6 @@ def environment():
     available = catalog or {}
     return {'stt': stt.status(), 'local_model': models.choose(available, prefs),
             'routing': routing.read(), 'legacy_order': not routing.path().exists(), 'cloud_models': routing.cloud_options(),
-            'models': list(available), 'preferences': prefs, 'cloud': credentials.providers()[1],
+            'models': list(available), 'preferences': prefs, 'cloud': credentials.status(),
             'ollama': catalog is not None, 'model': models.default_model(), 'pull': progress,
             'system': {'darwin': 'mac', 'win32': 'windows'}.get(sys.platform, 'linux')}

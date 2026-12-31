@@ -8,6 +8,7 @@ class CloudSession:
     def __init__(self, resolve=None):
         self.resolve = resolve or credentials.providers
         self.loaded = {}
+        self.revisions = {}
         self.denied = False
 
     def groups(self, target=''):
@@ -16,6 +17,10 @@ class CloudSession:
         name = target.split('/')[0]
         names = (name,) if name else credentials.NAMES
         for key in names:
+            version = credentials.revision(key)
+            if self.revisions.get(key) != version:
+                self.loaded.pop(key, None)
+                self.revisions[key] = version
             if key not in self.loaded:
                 providers, states = self.resolve(only=key)
                 if states.get(key) == 'locked':

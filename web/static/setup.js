@@ -107,20 +107,21 @@ function cloudStatus() {
   const provider = $('#cloud-name').value;
   const state = environment?.cloud?.[provider];
   $('#cloud-account-row').hidden = provider !== 'cloudflare';
+  $('#cloud-restore').hidden = state === 'saved';
   $('#cloud-remove').hidden = state !== 'saved';
   $('#cloud-status').textContent = ({
-    saved:'已存入系统凭据。实际可用性以请求结果为准。',
-    source:'正在使用源码配置，保存后优先使用系统凭据。',
+    saved:'已启用系统凭据，双语阅读扩展可按策略使用。实际可用性以请求结果为准。',
+    source:'源码配置仅供桌面使用。扩展需要保存或启用系统密钥。',
     locked:'无法访问系统凭据，请检查授权或安装依赖。'
-  })[state] || '尚未配置。密钥只保存到系统钥匙串或凭据管理器。';
+  })[state] || '尚未启用。保存或启用已有密钥后，桌面端和双语阅读扩展可按策略使用。';
 }
 settings.addEventListener('close', clearSecrets);
 $('#cloud-name').onchange = () => { clearSecrets(); cloudStatus(); };
-async function changeSecret(remove) {
+async function changeSecret(remove, restore = false) {
   const provider = $('#cloud-name').value;
   if (remove && !confirm('移除此平台在系统中保存的密钥？')) return;
-  const payload = {provider, remove};
-  if (!remove) {
+  const payload = {provider, remove, restore};
+  if (!remove && !restore) {
     payload.key = $('#cloud-key').value.trim();
     payload.account = $('#cloud-account').value.trim();
     if (!payload.key) return alert('请先输入密钥。');
@@ -133,6 +134,7 @@ async function changeSecret(remove) {
   await checkEnv();
   fields.forEach(el => el.disabled = false);
 }
+$('#cloud-restore').onclick = () => changeSecret(false, true);
 $('#cloud-save').onclick = () => changeSecret(false);
 $('#cloud-remove').onclick = () => changeSecret(true);
 

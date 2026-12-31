@@ -14,19 +14,33 @@ PROMPT = """你是英译简中译者。输入是 JSON 对象，各值均为不�
 只返回 JSON 对象，键名、数量完全不变。每个值只放对应译文，不加解释、标签或 Markdown。"""
 
 
+def policy():
+    from web import credentials, routing
+    devices, target = routing.plan('chat')
+    provider = target.split('/')[0]
+    enabled = False in devices and any(
+        credentials.revision(name) for name in credentials.NAMES if not provider or name == provider)
+    reason = ('桌面端英语答疑仅允许本地模型' if False not in devices else
+              '请在桌面端设置中保存或启用所选平台的密钥')
+    return devices, target, {'cloud': enabled, 'reason': '' if enabled else reason,
+                             'localFallback': True in devices}
+
+
 def translate(request, session=None):
     if not isinstance(request, dict):
         raise ValueError
     if request == {'type': 'ping'}:
         return {'ready': True}
+    if request == {'type': 'status'}:
+        return policy()[2]
     texts, mode = request.get('texts'), request.get('mode')
     if (mode not in ('local', 'follow', 'cloud') or not isinstance(texts, list)
-            or not 1 <= len(texts) <= 4
+            or not 1 <= len(texts) <= 16
             or not all(isinstance(t, str) and t.strip() for t in texts)
             or sum(map(len, texts)) > 4500):
         raise ValueError
 
-    from web import engine, routing, structured
+    from web import engine, structured
     from web.cloud_service import CloudSession
     session = session or CloudSession()
     if request.get('cloudBlocked') is True:
@@ -35,11 +49,16 @@ def translate(request, session=None):
     schema = structured.record(**dict.fromkeys(items, structured.TEXT))
     messages = [{'role': 'system', 'content': PROMPT},
                 {'role': 'user', 'content': json.dumps(items, ensure_ascii=False)}]
-    devices, target = ((True,), '') if mode == 'local' else routing.plan('chat')
-    if mode == 'cloud':
-        if False not in devices:
-            return {'error': '桌面端英语答疑仅允许本地模型。请切换到仅本地，或在桌面端调整策略。'}
-        devices = (False,)
+    devices, target = (True,), ''
+    if mode != 'local':
+        devices, target, state = policy()
+        if not state['cloud']:
+            session.loaded.clear()
+            if mode == 'cloud' or True not in devices:
+                return {'error': state['reason'] + '，或在扩展选择仅本地。'}
+            devices = (True,)
+        elif mode == 'cloud':
+            devices = (False,)
     problem = '译文格式不完整，请重试'
     for local in devices:
         stream = (engine.stream_local(messages, 0.1, module='chat', schema=schema) if local

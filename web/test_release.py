@@ -185,8 +185,13 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(self.client.post(url, json=payload).status_code, 403)
                 result = self.client.post(url, headers=self.headers, json=payload)
                 self.assertTrue(result.json()['ok'])
+                vault.get_password.reset_mock()
                 env = self.client.get('/api/env')
+                vault.get_password.assert_not_called()
                 self.assertEqual(env.json()['cloud'][name], 'saved')
+                credentials._marker(name).unlink()
+                self.assertTrue(credentials.change({'provider':name, 'restore':True})['ok'])
+                self.assertTrue(credentials.revision(name))
                 self.assertNotIn(payload['key'], env.text + result.text)
                 self.assertNotIn(payload['account'], env.text + result.text)
                 self.assertTrue(self.client.post(url, headers=self.headers,

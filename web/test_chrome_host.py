@@ -9,6 +9,37 @@ from web import chrome_host, engine, routing
 
 
 class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        marker = patch('web.credentials.revision', return_value='模拟已启用')
+        marker.start()
+        self.addCleanup(marker.stop)
+
+    def test_unconfigured(self):
+        with patch('web.credentials.revision', return_value=''), patch('web.credentials.vault') as vault, \
+                patch.object(routing, 'plan', return_value=((False, True), '')), \
+                patch.object(engine, 'stream_cloud') as cloud, \
+                patch.object(engine, 'stream_local', return_value=[{'delta':'{"p0":"你好"}'}]):
+            self.assertFalse(chrome_host.translate({'type':'status'})['cloud'])
+            self.assertIn('密钥', chrome_host.translate({'mode':'cloud','texts':['Hi']})['error'])
+            self.assertEqual(chrome_host.translate({'mode':'follow','texts':['Hi']})['translations'], ['你好'])
+            cloud.assert_not_called()
+            vault.assert_not_called()
+
+    def test_only_enabled_providers_and_revocation(self):
+        from web import credentials
+        from web.cloud_service import CloudSession
+        session = CloudSession()
+        with patch.object(credentials, 'vault') as vault, patch.object(credentials, 'revision') as version:
+            version.return_value = ''
+            self.assertEqual(list(session.groups('groq')), [])
+            vault.assert_not_called()
+            vault.return_value.get_password.return_value = '["example-not-a-key",""]'
+            version.return_value = '第一次授权'
+            self.assertTrue(list(session.groups('groq')))
+            version.return_value = ''
+            self.assertEqual(list(session.groups('groq')), [])
+            vault.return_value.get_password.assert_called_once()
+
     def test_message(self):
         payload = b'{"type":"ping"}'
         packet = struct.pack('=I', len(payload)) + payload
