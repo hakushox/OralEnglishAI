@@ -74,7 +74,7 @@ body {
 .mast, .mast strong, .nav button, #book-link { display: flex; align-items: center; gap: 9px; }
 .mast { justify-content: space-between; border-bottom: 2px solid var(--text); padding: 17px 0 14px; }
 .mast strong { font: bold 24px var(--serif); letter-spacing: -1px; }
-.monogram { width:34px; height:34px; border-radius:19%; background:var(--accent-bg-2); }
+.monogram { width:40px; height:40px; flex:none; }
 .palette {margin-left:auto;display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-3);}
 #theme {font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:6px;}
 #book-link {margin-left:12px;}
@@ -82,7 +82,7 @@ body {
   .palette span {display:none;}
   .mast {flex-wrap:wrap;gap:5px;}
   .mast #book-link {margin-left:0;font-size:0;gap:0;width:32px;justify-content:center;}
-  .monogram {width:28px;height:28px;}
+  .monogram {width:33px;height:33px;}
   #theme {padding:5px;font-size:12px;}
 }
 .mast, .nav, .featured h2 { user-select: none; }
