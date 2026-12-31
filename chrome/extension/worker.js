@@ -29,7 +29,8 @@ chrome.runtime.onConnect.addListener(client => {
         clearTimeout(timer);
         busy = false;
         client.postMessage(response);
-        timer = setTimeout(close, 20000);
+        // 获准的云端客户端只在本次阅读中复用。无凭据或本地模式空闲后释放。
+        if (!response.holdSession) timer = setTimeout(close, 20000);
       });
     }
     busy = true;
