@@ -21,7 +21,7 @@ async function check() {
         .then(response => response.ok ? response.text() : null).catch(() => null);
       if (home === null) { await sleep(1000); continue; }
       if (!home.includes('id="v-word"')) throw Error('单词首页异常');
-      for (const path of ['/static/app.js','/static/review.js','/static/logo.svg','/api/archive?filter=all']) {
+      for (const path of ['/static/app.js','/static/review.js','/static/tray.png','/api/archive?filter=all']) {
         const response = await fetch(base + path, {signal:AbortSignal.timeout(20000)});
         if (!response.ok) throw Error('访问失败 ' + path);
         const body = await response.text();
