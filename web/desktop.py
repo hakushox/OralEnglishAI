@@ -1,7 +1,6 @@
-"""安装版的菜单栏、托盘、启动错误提示和本机日志。"""
+"""安装版的独立窗口、启动错误提示和本机日志。"""
 import logging
 import os
-import subprocess
 import sys
 import threading
 import webbrowser
@@ -57,34 +56,32 @@ def alert(message):
         box.runModal()
 
 
-def open_log():
-    if sys.platform == 'win32':
-        os.startfile(str(log_path()))
-    else:
-        subprocess.Popen(['/usr/bin/open', '-t', str(log_path())])
+def check_engine():
+    """不允许 Windows 静默回落到不支持本应用的旧版 IE。"""
+    if sys.platform != 'win32':
+        return
+    import ctypes
+    from webview.platforms import winforms
+    if winforms.renderer == 'edgechromium':
+        return
+    if ctypes.windll.user32.MessageBoxW(
+            None, '需要 Microsoft Edge WebView2 运行时。现在打开微软下载页吗？安装后请重新启动。',
+            'SpeakNatural', 0x24) == 6:
+        webbrowser.open('https://developer.microsoft.com/microsoft-edge/webview2/')
+    raise SystemExit(1)
 
 
 def serve(server, url):
-    """托盘占主线程，服务正常退出、更新或启动失败时一并关闭托盘。"""
-    if sys.platform == 'darwin':
-        from web import mac_menu
-        return mac_menu.serve(server, url)
+    """主线程运行唯一窗口，关闭窗口或退出本机服务都会结束整个应用。"""
+    import time
+    import webview
+    from web import bundle, runtime
 
-    import pystray
-    from PIL import Image
-    from web import bundle
-    item = pystray.MenuItem
-    menu = pystray.Menu(
-        item('打开学习界面', lambda: webbrowser.open(url), default=True),
-        item('设置', lambda: webbrowser.open(url + '/?panel=settings')),
-        item('检查更新', lambda: webbrowser.open(url + '/?panel=updates')),
-        item('查看运行日志', open_log),
-        pystray.Menu.SEPARATOR,
-        item('退出 SpeakNatural', lambda: setattr(server, 'should_exit', True)),
-    )
-    with Image.open(bundle.resource('web', 'static', 'tray.png')) as image:
-        icon = pystray.Icon('SpeakNatural', image.convert('RGBA'), 'SpeakNatural', menu)
-
+    check_engine()
+    webview.settings['ALLOW_FILE_URLS'] = False
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER'] = True
+    wake = threading.Event()
+    runtime.activate = wake.set
     failed = []
 
     def worker():
@@ -92,20 +89,42 @@ def serve(server, url):
             server.run()
         except BaseException as exc:
             failed.append(exc)
-        finally:
-            icon.stop()
 
-    thread = threading.Thread(target=worker, name='本机服务')
-
-    def ready(icon):
-        thread.start()
-        icon.visible = True
-
+    thread = threading.Thread(target=worker, name='本机服务', daemon=True)
+    thread.start()
     try:
-        icon.run(setup=ready)
+        deadline = time.monotonic() + 30
+        while not server.started:
+            if not thread.is_alive() or time.monotonic() >= deadline:
+                raise RuntimeError('本机服务未能启动，请检查端口。') from (failed[0] if failed else None)
+            time.sleep(0.05)
+
+        window = webview.create_window('SpeakNatural', url + '/', width=1240, height=820,
+                                       min_size=(740, 540), background_color='#16161a')
+
+        def stop():
+            server.should_exit = True
+
+        window.events.closing += stop
+
+        def watch():
+            # 设置退出、安装更新或服务异常也应关闭窗口。
+            while thread.is_alive() and not window.events.closed.is_set():
+                if wake.wait(0.2):
+                    wake.clear()
+                    window.restore()
+                    window.show()
+            if not window.events.closed.is_set():
+                window.destroy()
+
+        options = {}
+        if sys.platform == 'win32':
+            options.update(gui='edgechromium', icon=str(bundle.resource('icon.ico')))
+        webview.start(watch, private_mode=False,
+                      storage_path=str(runtime.SAVE_DIR / 'WebView'), **options)
     finally:
+        runtime.activate = None
         server.should_exit = True
-        if thread.ident is not None:
-            thread.join()
+        thread.join(timeout=5)
     if failed:
-        raise RuntimeError('本机服务启动失败') from failed[0]
+        raise RuntimeError('本机服务异常退出。') from failed[0]

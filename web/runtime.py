@@ -21,6 +21,8 @@ from web.version import VERSION
 STARTED = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 INSTANCE = secrets.token_hex(12)
 shutdown = None
+desktop_mode = False
+activate = None
 
 
 def revision():
@@ -41,7 +43,7 @@ LOADED = revision()
 
 def info():
     return dict(product='SpeakNatural', version=VERSION, instance=INSTANCE, started=STARTED,
-                installed=bundle.installed(), revision=LOADED, changed=revision() != LOADED)
+                desktop=desktop_mode, installed=bundle.installed(), revision=LOADED, changed=revision() != LOADED)
 
 
 def require_local(request: Request):
@@ -101,7 +103,17 @@ def single_instance(preferred, pick_port):
                     port = None
                 service = probe(port) if port else None
                 if service:
-                    if service.get('revision') != LOADED or service.get('changed'):
+                    if service.get('desktop'):
+                        with httpx.Client(timeout=3, trust_env=False) as client:
+                            base = f'http://127.0.0.1:{port}'
+                            response = client.post(base + '/api/activate', headers={
+                                'Origin': base, 'X-SpeakNatural': service['instance']})
+                            response.raise_for_status()
+                        if service.get('version') != VERSION:
+                            raise RuntimeError('请关闭旧版学习窗口，再打开新版。')
+                    elif desktop_mode:
+                        raise RuntimeError('已有浏览器版在运行，请先在其设置中退出，再打开桌面版。')
+                    elif service.get('revision') != LOADED or service.get('changed'):
                         print('检测到不同版本，请在已打开的 SpeakNatural 中退出服务，再重新启动。')
                         open_page(f'http://127.0.0.1:{port}/?restart=1')
                     else:

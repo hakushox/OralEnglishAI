@@ -24,6 +24,5 @@ faster-whisper==1.2.1      # 语音转写，连带 ctranslate2 / onnxruntime / a
 prompt_toolkit==3.0.52
 rich==15.0.0
 
-# 安装版的系统托盘与菜单栏
-pystray==0.19.5
-Pillow>=11,<14
+# 安装版使用系统网页引擎
+pywebview==6.2.1

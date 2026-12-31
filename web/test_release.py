@@ -3,7 +3,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -75,6 +75,65 @@ class ReleaseTests(unittest.TestCase):
                     launch.assert_called_once_with('http://127.0.0.1:8790/')
             with runtime.single_instance(8790, lambda port: port) as fresh:
                 self.assertEqual(8790, fresh)
+
+    def test_desktop_activation(self):
+        with patch.object(runtime, 'activate') as activate:
+            self.assertEqual(403, self.client.post('/api/activate').status_code)
+            activate.assert_not_called()
+            self.assertTrue(self.client.post('/api/activate', headers=self.headers).json()['ok'])
+            activate.assert_called_once_with()
+
+    def test_desktop_reopen_without_browser(self):
+        with patch.object(runtime, 'SAVE_DIR', self.folder), patch.object(runtime, 'probe', return_value=None):
+            with runtime.single_instance(8790, lambda port: port):
+                with patch.object(runtime, 'probe', return_value=dict(runtime.info(), desktop=True)), \
+                        patch.object(runtime.httpx, 'Client') as client, patch.object(runtime, 'open_page') as launch:
+                    with runtime.single_instance(8790, lambda port: port) as other:
+                        self.assertIsNone(other)
+                    launch.assert_not_called()
+                    client.return_value.__enter__.return_value.post.assert_called_once_with(
+                        'http://127.0.0.1:8790/api/activate', headers={
+                            'Origin': 'http://127.0.0.1:8790', 'X-SpeakNatural': runtime.INSTANCE})
+
+    def test_desktop_close_stops_server(self):
+        import sys
+        import threading
+        from web import desktop
+        stopped = threading.Event()
+
+        class Server:
+            started = False
+            should_exit = False
+
+            def run(self):
+                self.started = True
+                while not self.should_exit:
+                    threading.Event().wait(0.01)
+                stopped.set()
+
+        engine = Mock()
+        engine.settings = {}
+        class Handlers(list):
+            def __iadd__(self, handler):
+                self.append(handler)
+                return self
+
+        closing = Handlers()
+        engine.create_window.return_value.events.closing = closing
+        server = Server()
+
+        def close(*args, **kwargs):
+            self.assertTrue(server.started)
+            closing[0]()
+            self.assertTrue(stopped.wait(1))
+
+        engine.start.side_effect = close
+        with patch.dict(sys.modules, webview=engine), patch.object(desktop, 'check_engine'), \
+                patch.object(runtime, 'open_page') as launch:
+            desktop.serve(server, 'http://127.0.0.1:8790')
+            launch.assert_not_called()
+            self.assertIsNone(runtime.activate)
+            self.assertTrue(stopped.is_set())
 
     def test_stable_release_only(self):
         self.assertIsNone(updates.select_release({'tag_name': 'v1.3.8'}, 'win32'))

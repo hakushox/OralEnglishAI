@@ -20,6 +20,14 @@ def information():
     return runtime.info()
 
 
+@router.post('/api/activate', dependencies=[Depends(runtime.require_local)])
+def activate_window():
+    if runtime.activate:
+        runtime.activate()
+        return {'ok': True}
+    return {'ok': False}
+
+
 @router.post('/api/exit', dependencies=[Depends(runtime.require_local)])
 def exit_app():
     if runtime.shutdown:

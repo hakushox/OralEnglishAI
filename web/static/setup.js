@@ -127,9 +127,9 @@ $('#update-install').onclick = async () => {
 };
 
 $('#system-stop').onclick = async () => {
-  if (!confirm('退出本机服务？请先保存所有页面的工作。')) return;
+  if (!confirm(runtimeInfo?.desktop ? '退出 SpeakNatural？未保存的内容会丢失。' : '退出本机服务？请先保存所有页面的工作。')) return;
   const r = await localAction('exit');
-  if (r.ok) disconnected('正在退出程序。请关闭页面，再从应用或终端重新启动。');
+  if (r.ok) disconnected(runtimeInfo?.desktop ? '正在退出程序…' : '正在退出程序。请关闭页面，再从应用或终端重新启动。');
   else alert(r.msg);
 };
 

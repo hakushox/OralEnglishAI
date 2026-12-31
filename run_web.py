@@ -62,6 +62,7 @@ def main():
     from web.server import app          # 见文件头：必须真 import
 
     from web import runtime
+    runtime.desktop_mode = DESKTOP
     with runtime.single_instance(PORT, pick_port) as port:
         if port is None:
             return
@@ -69,9 +70,10 @@ def main():
         print(f'SpeakNatural {runtime.VERSION} 已启动 → {url}  (Ctrl+C 退出)')
         if not DESKTOP:
             print('这个窗口是程序本体，关掉它程序就停了。')
-        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level='warning'))
+        server = uvicorn.Server(uvicorn.Config(app, host=HOST, port=port, log_level='warning',
+                                               timeout_graceful_shutdown=2 if DESKTOP else None))
         runtime.shutdown = lambda: setattr(server, 'should_exit', True)
-        if not DESKTOP or sys.platform != 'darwin':
+        if not DESKTOP:
             threading.Thread(target=runtime.open_ready, args=(server, url), daemon=True).start()
         try:
             if DESKTOP:
