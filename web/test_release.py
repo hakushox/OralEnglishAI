@@ -210,6 +210,41 @@ class ReleaseTests(unittest.TestCase):
             chat.side_effect = RuntimeError('不应该回显')
             self.assertIn('调用失败', error())
 
+    def test_invalid_grades_never_advance_or_overwrite(self):
+        from web import server
+        quiz = {'word':'test', 'questions':[{'question':'Q', 'answer_hint':'secret'}],
+                'i':0, 'wrong':0, 'transcript':[]}
+        with patch.object(server, '_quiz', quiz), patch('web.server.engine.answer') as answer, \
+                patch('web.server.store.set_proficiency') as save:
+            answer.return_value = ({'result':'unclear'}, 'test')
+            response = self.client.post('/api/word/quiz/answer', json={'answer':'a'}).json()
+            self.assertEqual(response['result'], 'retry')
+            self.assertNotIn('secret', str(response))
+            self.assertEqual((quiz['i'], quiz['wrong'], quiz['transcript']), (0, 0, []))
+            self.client.post('/api/word/quiz/skip')
+            answer.return_value = ({'proficiency': 10, 'issue':'超出范围'}, 'test')
+            self.assertFalse(self.client.post('/api/word/quiz/finish').json()['ok'])
+            save.assert_not_called()
+            self.assertTrue(quiz['transcript'])
+            answer.return_value = ({'proficiency': 2, 'issue':'搭配'}, 'test')
+            self.assertTrue(self.client.post('/api/word/quiz/finish').json()['ok'])
+            save.assert_called_once_with('test', 2, '搭配')
+
+    def test_interrupted_analyses_cannot_be_saved(self):
+        broken = [{'delta':'残缺'}, {'warn':'回答中断'}]
+        with patch('web.server.engine.stream_answer', return_value=broken), \
+                patch('web.server.engine.answer') as summarize:
+            for route, body, save in [
+                ('word/analyze', {'word':'test'}, 'word/save-note'),
+                ('parse/analyze', {'sentence':'Hello.'}, 'parse/save'),
+                ('practice/why', {'draft':'a', 'revised':'b'}, 'practice/save-note'),
+                ('chat/send', {'messages':[{'role':'user','content':'问题'}]}, 'chat/save')]:
+                body['page'] = 'interrupted'
+                self.assertIn('回答中断', self.client.post('/api/' + route, json=body).text)
+                self.assertFalse(self.client.post('/api/' + save, json=body).json()['ok'])
+            summarize.assert_not_called()
+
+
     def test_stable_release_only(self):
         self.assertIsNone(updates.select_release({'tag_name': 'v1.3.8'}, 'win32'))
         self.assertIsNone(updates.select_release({'tag_name': 'v' + updates.VERSION}, 'darwin'))

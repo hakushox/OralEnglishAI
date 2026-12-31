@@ -109,7 +109,7 @@ def _start(payload, topic, messages):
     _threads(payload)[topic] = messages
 
     def remember(full):
-        if full:
+        if full.strip():
             messages.append({'role': 'assistant', 'content': full})
 
     return ndjson(engine.stream_answer(messages.copy(), module=topic, temperature=0.3), remember)
@@ -122,12 +122,12 @@ def followup(request: Request, payload: dict = Body(...)):
     topic = request.url.path.split('/')[2]
     thread = _threads(payload).get(topic)
     question = (payload.get('question') or '').strip()
-    if not question or not thread:
+    if not question or not thread or thread[-1]['role'] != 'assistant':
         return ndjson(iter([{'error': '缺少问题或上下文，请重新开始本轮分析'}]))
     messages = thread + [{'role': 'user', 'content': question + prompts.FOLLOWUP_GUARD}]
 
     def remember(full):
-        if full:
+        if full.strip():
             thread.extend([{'role': 'user', 'content': question},
                            {'role': 'assistant', 'content': full}])
 
@@ -386,7 +386,7 @@ def quiz_start(payload: dict = Body(...)):
     data, source = engine.answer([
         {'role': 'system', 'content': review.QUESTION_GEN_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"单词：{entry['word']}\n用法：{entry.get('usage', '')}"},
-    ], module='word', temperature=0.6, structured=True)
+    ], module='word', temperature=0.6, structured='questions')
     questions = (data or {}).get('questions') or []
     if not questions:
         return {'ok': False, 'msg': '出题失败了，再试一次'}
@@ -410,9 +410,9 @@ def quiz_answer(payload: dict = Body(...)):
         {'role': 'user', 'content': f"题目：{q.get('question')}\n"
                                     f"参考答案要点：{q.get('answer_hint')}\n"
                                     f"用户回答：{answer}"},
-    ], module='word', temperature=0.1, structured=True)
+    ], module='word', temperature=0.1, structured='grade')
     # 批改抽风时不判死 —— 让用户重答，而不是卡住整个流程（跟终端版一致）
-    grade = data if data and 'result' in data else {
+    grade = data if data and data.get('result') in ('correct', 'close', 'wrong') else {
         'result': 'retry', 'feedback': '批改暂时失败，再提交一次'}
 
     result = grade.get('result')
@@ -474,10 +474,13 @@ def quiz_finish():
     data, source = engine.answer([
         {'role': 'system', 'content': review.PRACTICE_CONCLUSION_SYSTEM_PROMPT},
         {'role': 'user', 'content': f"以下是用户练习单词\"{_quiz['word']}\"的完整测验记录：\n\n{joined}"},
-    ], module='word', temperature=0.2, structured=True)
+    ], module='word', temperature=0.2, structured='score')
     try:
-        prof = round(float(data['proficiency']), 1)
-        issue = str(data['issue'])
+        prof = data['proficiency']
+        issue = data['issue']
+        if type(prof) not in (int, float) or not 0 <= prof <= 5 or not isinstance(issue, str) or not issue.strip():
+            raise ValueError()
+        prof = round(prof, 1)
     except (TypeError, KeyError, ValueError):
         return {'ok': False, 'msg': '评估生成失败，这次不记熟练度'}
 
@@ -550,7 +553,7 @@ def parse_analyze(payload: dict = Body(...)):
 @app.post('/api/parse/save')
 def parse_save(payload: dict = Body(...)):
     _parse_thread = _threads(payload).get('parse', [])
-    if not _parse_thread:
+    if not _parse_thread or _parse_thread[-1]['role'] != 'assistant':
         return {'ok': False, 'msg': '还没有可保存的分析'}
     note, source = engine.answer(
         _parse_thread + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}],
@@ -599,8 +602,8 @@ def chat_send(payload: dict = Body(...)):
 @app.post('/api/chat/save')
 def chat_save(payload: dict = Body(...)):
     discussion = _discussion(payload)
-    if not discussion:
-        return {'ok': False, 'msg': '还没有可保存的对话'}
+    if not discussion or not any(m['role'] == 'assistant' for m in discussion):
+        return {'ok': False, 'msg': '还没有完整回答可供总结'}
     note, source = engine.answer(
         discussion + [{'role': 'user', 'content': prompts.NOTE_SYSTEM_PROMPT}], module='chat', temperature=0.2)
     if not note:

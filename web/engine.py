@@ -16,11 +16,12 @@
 """
 
 import re
+from itertools import chain
 
 import ollama
 
 import review
-from web import credentials, models, store
+from web import credentials, models, prompts, store, structured
 from web.prompts import CORRECT_SINGLE_SYSTEM_PROMPT, CORRECTION_SYSTEM_PROMPT
 
 # ---------- 本地模型 ----------
@@ -62,7 +63,7 @@ def source_label(name, model, headers):
     return ' · '.join(parts)
 
 
-def stream_cloud(messages, temperature=0.2):
+def stream_cloud(messages, temperature=0.2, *, schema=None):
     """按顺序尝试每个供应商/模型，第一个能吐出内容的就用它。
 
     **为什么吐字之后就不再换供应商**：内容一旦 yield 给前端就收不回来了。
@@ -81,13 +82,20 @@ def stream_cloud(messages, temperature=0.2):
         pos = (_start + i) % len(combos)
         name, client, model = combos[pos]
         try:
-            raw = client.chat.completions.with_raw_response.create(
-                model=model,
-                messages=messages,
-                temperature=temperature,
-                stream=True,
-                **review.get_reasoning_kwargs(model),
-            )
+            create = client.chat.completions.with_raw_response.create
+            args = dict(model=model, messages=messages, temperature=temperature,
+                        stream=True, **review.get_reasoning_kwargs(model))
+            if schema:
+                args['response_format'] = {'type': 'json_schema', 'json_schema': {
+                    'name': 'learning_result', 'schema': schema}}
+            try:
+                raw = create(**args)
+            except Exception as exc:
+                if not schema or getattr(exc, 'status_code', None) not in (400, 422):
+                    raise
+                # 兼容不支持流式结构化输出的供应商，仍做相同的本机校验。
+                args.pop('response_format')
+                raw = create(**args)
             gen = _deltas(raw.parse())
             first = next(gen, None)          # 还没吐给前端，这里失败可以安全换下一家
         except Exception as e:
@@ -117,7 +125,7 @@ def stream_cloud(messages, temperature=0.2):
 
 # ---------- 本地流式 ----------
 
-def stream_local(messages, temperature=0.2, *, module='default', correction=False):
+def stream_local(messages, temperature=0.2, *, module='default', schema=None):
     catalog = models.discover()
     if not catalog:
         yield {'error': ('无法连接 Ollama，请打开后重新检测' if catalog is None else
@@ -133,11 +141,23 @@ def stream_local(messages, temperature=0.2, *, module='default', correction=Fals
         kwargs = {}
         if 'thinking' in catalog[model]:
             kwargs['think'] = False
-        if correction:
+
+        def chunks():
+            return local.chat(model=model, messages=messages, options={'temperature': temperature},
+                              stream=True, **kwargs)
+
+        if schema:
+            kwargs['format'] = schema
+        try:
+            stream = iter(chunks())
+            first = next(stream, None)
+        except ollama.ResponseError as exc:
+            if not schema or exc.status_code not in (400, 422):
+                raise
             kwargs['format'] = 'json'
-        stream = local.chat(model=model, messages=messages, options={'temperature': temperature},
-                            stream=True, **kwargs)
-        for chunk in stream:
+            stream = iter(chunks())
+            first = next(stream, None)
+        for chunk in chain(() if first is None else (first,), stream):
             piece = chunk['message']['content']
             if not piece:
                 continue
@@ -189,32 +209,70 @@ def stream_answer(messages, temperature=0.2, *, module='default'):
 
 # ---------- 具体业务 ----------
 
+def structured_answer(messages, kind, temperature, module, local_first=False):
+    """每个来源至多生成两轮。先在同一来源内补缺，绝不拼接不同平台的答案。"""
+    definition = structured.SCHEMAS[kind]
+    problems = []
+    partial, partial_source = {}, ''
+    for device in ((True, False) if local_first else (False, True)):
+        fields = {}
+        previous_source = ''
+        for attempt in range(2):
+            missing = [key for key in definition['required'] if key not in fields]
+            schema = definition
+            request = messages
+            if attempt:
+                hint = prompts.structured_retry(kind, missing)
+                request = [{**messages[0], 'content': messages[0]['content'] + '\n' + hint}, *messages[1:]]
+                if fields:
+                    schema = structured.record(**{key: structured.TEXT for key in missing})
+            temp = temperature if not attempt else 0.0
+            events = list(stream_local(request, temp, module=module, schema=schema) if device
+                          else stream_cloud(request, temp, schema=schema))
+            if not events:
+                break
+            failure = next((e['error'] for e in events if e.get('error')), None)
+            if failure:
+                problems.append(failure)
+                break
+            data, origin = with_source(events, collect_json)
+            # 断流即使碰巧留下可解析的 JSON，也不能据此判题或保存。
+            if kind == 'correction':
+                valid = structured.correction_fields(data)
+                if fields and previous_source.split(' · ')[0] == origin.split(' · ')[0]:
+                    fields.update({k: valid[k] for k in missing if k in valid})
+                elif len(valid) == 2:
+                    return valid, origin, ''
+                elif not fields:
+                    fields = valid
+                    previous_source = origin
+                if len(fields) == 2:
+                    return fields, origin, ''
+                if fields and not partial:
+                    partial, partial_source = fields.copy(), previous_source
+            else:
+                valid = structured.quiz_data(kind, data)
+                if valid:
+                    return valid, origin, ''
+            # 仅记录预定义字段的类型，不记录用户原文、模型正文或未知字段名。
+            types = ({k: type(data.get(k)).__name__ for k in schema['required']}
+                     if isinstance(data, dict) else type(data).__name__)
+            print(f'[engine] {kind} 第{attempt + 1}次校验未通过，字段类型 {types}')
+            if attempt:
+                problems.append(('本地' if device else '云端') + '模型未按格式返回完整结果')
+    return partial or None, partial_source, '。'.join(problems) or '未收到完整结果'
+
+
 def stream_correction(text, scene='日常口语', *, local_first=False):
-    """先验证两版输出，防止把残缺 JSON 当成英文朗读或存档。"""
     messages = [
         {'role': 'system', 'content': CORRECT_SINGLE_SYSTEM_PROMPT + '\n本次场景：' + scene},
         {'role': 'user', 'content': text},
     ]
-
-    def on_device():
-        return stream_local(messages, 0.15, module='practice', correction=True)
-
-    def online():
-        return stream_cloud(messages, 0.15)
-
-    errors = []
-    for source in ((on_device, online) if local_first else (online, on_device)):
-        events = list(source())
-        errors.extend(e.get('error') or e.get('warn') for e in events if e.get('error') or e.get('warn'))
-        result, origin = with_source(events, collect_json)
-        if isinstance(result, dict) and all(isinstance(result.get(k), str) and result[k].strip()
-                                            for k in ('minimal', 'natural')):
-            yield {'source': origin, 'minimal': result['minimal'].strip(),
-                   'delta': result['natural'].strip()}
-            return
-        if any(e.get('delta') for e in events) and not any(e.get('warn') for e in events):
-            errors.append(('本地' if source is on_device else '云端') + '模型未按格式返回最小修改和地道表达')
-    yield {'error': ('。'.join(errors) or '未收到批改结果') + '。原文已保留。'}
+    data, origin, problem = structured_answer(messages, 'correction', 0.15, 'practice', local_first)
+    if problem:
+        yield {'error': problem + '。原文已保留。', 'partial': data, 'source': origin}
+        return
+    yield {'source': origin, 'minimal': data['minimal'], 'delta': data['natural']}
 
 
 def collect(events):
@@ -229,7 +287,7 @@ def collect(events):
             return None
         if event.get('delta'):
             parts.append(event['delta'])
-    return ''.join(parts) if parts else None
+    return ''.join(parts).strip() or None
 
 
 def collect_json(events):
@@ -281,5 +339,8 @@ def with_source(events, reader):
     return reader(capture()), origin
 
 
-def answer(messages, temperature=0.2, *, structured=False, module='default'):
-    return with_source(stream_answer(messages, temperature, module=module), collect_json if structured else collect)
+def answer(messages, temperature=0.2, *, structured=None, module='default'):
+    if structured:
+        result, origin, _ = structured_answer(messages, structured, temperature, module)
+        return result, origin
+    return with_source(stream_answer(messages, temperature, module=module), collect)

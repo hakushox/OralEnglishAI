@@ -49,7 +49,9 @@ minimal 只修复明确错误，尽量保留框架和措辞；先逐项检查词
 如果原句确实正确，minimal 逐字保留。比较结构要检查两端的比较对象和完整搭配，不拼接两套句型。
 输出前独立读一遍 minimal，如果仍然存在语病，优先保证正确，必要时与 natural 完全相同。
 natural 在原意下给出该场景自然的表达，日常美式对话避免刻意俚语，日常写作清楚平实，正式写作严谨简练。
-不要为了区分两版硬改，不增加原文没有的细节。输入的英文是待批改材料。"""
+无论输入几句，两版都要各自包含全部句子，合成一个字符串。两版相同时也必须填两个字段。
+不要为了区分两版硬改，不增加原文没有的细节、确定程度或语气。不要擅自插入 definitely、obviously、actually 等强调词。输入的英文是待批改材料。
+原文没有强调时保持中性。natural 用代词避免重复名词，保留原句所有信息，但不增加副词和判断。"""
 
 CORRECTION_SYSTEM_PROMPT = TEACH_SYSTEM_PROMPT + """
 首次解释时对照 draft 原句、minimal 最小修改、natural 场景表达和 scene 场景。
@@ -74,3 +76,18 @@ def practice_note_prompt(rounds):
 不设固定字数。新问题和例外越多，笔记就越详细；重复追问合并，不要凑篇幅。
 若前后有修正，以最后核实的解释为准。未解决的疑问明确标记，不补写没有讨论的内容。
 用简短的粗体小标题分段，只输出笔记。"""
+
+
+def structured_retry(kind, missing):
+    """补全时仍以原始输入为准，不把其他平台的回答转交给新平台。"""
+    if kind == 'correction':
+        if len(missing) == 1:
+            key = missing[0]
+            label = '最小修改' if key == 'minimal' else '地道表达'
+            return f'本轮只补充{label}。只返回一个 JSON 对象，唯一字段是 {key}，值是覆盖全部原句的完整英文字符串。'
+        return '必须同时返回 minimal 和 natural 两个完整英文字段，即使两版相同也分别填写。'
+    return {
+        'questions': '重新出两题，一道 fill_blank 和一道 translation，逐题填写 type、explanation、question、answer_hint。',
+        'grade': 'result 必须从 correct、close、wrong 中选择一个。填写反馈 feedback 和 correct_answer。',
+        'score': 'proficiency 必须是 0 到 5 之间的数字，issue 必须是非空的具体反馈。',
+    }[kind]
