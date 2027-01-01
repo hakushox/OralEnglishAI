@@ -26,7 +26,7 @@ class ReaderPageTests(unittest.TestCase):
             <form><label>Private label</label></form><p id="end">Done</p></main>
             <footer><a href="#">Learn English</a></footer>""")
         page.evaluate("""() => {
-          window.sent = [];
+          window.sent = []; window.notes=[];
           window.batches = [];
           const attach = Element.prototype.attachShadow;
           Element.prototype.attachShadow = function(opts){
@@ -34,7 +34,9 @@ class ReaderPageTests(unittest.TestCase):
             if(this.style.position==='fixed') window.toolbox=root;
             return root;
           };
-          window.chrome = {runtime:{id:'test',onMessage:{addListener(f){window.action=f}},
+          window.chrome = {runtime:{id:'test',sendMessage:async ({note})=>{
+            notes.push(note);return {count:1,ok:true,added:true,pageCount:1,today:1};
+          },onMessage:{addListener(f){window.action=f}},
             connect(){
               let reply;
               return {onDisconnect:{addListener(){}}, onMessage:{addListener(f){reply=f}},
@@ -55,9 +57,6 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_selector('footer a > span')
         self.assertCountEqual(p.evaluate('sent'), ['I can read this.', 'Repeated text','Done','Learn English'])
         p.click('#sentence a')
-        self.start('article')
-        p.wait_for_selector('#sentence > span')
-        self.assertEqual(p.locator('footer a > span').count(), 0)
         self.start('full')
         p.wait_for_selector('footer a > span')
         self.assertEqual(p.evaluate('sent.length'), 4)
@@ -144,12 +143,74 @@ class ReaderPageTests(unittest.TestCase):
             }""",label)
             p.mouse.click(*pos)
         click('划词')
+        p.locator('p').first.dblclick(position={'x':15,'y':8})
+        p.wait_for_function("toolbox.textContent.includes('Save')")
+        self.assertFalse(p.evaluate("sent.includes('Repeated')"))
+        click('Save')
+        p.wait_for_function("toolbox.textContent.includes('Saved')")
+        self.assertEqual(p.evaluate("notes.at(-1).sentence"),'Repeated text')
+        click('原文')
         p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<p id="new">Unique wording here</p>')""")
         p.locator('#new').dblclick(position={'x':15,'y':8})
         p.wait_for_function("sent.includes('Unique') && toolbox.textContent.includes('示例译文')")
         self.assertFalse(p.evaluate("sent.includes('Unique wording here')"))
         click('退出划词')
+        click('双语')
         p.wait_for_selector('#new > span')
+
+    def test_partial_word_and_phrase(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<p id="story">First line. Please hold on. Last line.</p>')""")
+        p.wait_for_selector('#story > span')
+        pos=p.evaluate("""()=>{
+          const r=[...toolbox.querySelectorAll('button')].find(b=>b.textContent==='划词').getBoundingClientRect();
+          return [r.x+r.width/2,r.y+r.height/2];
+        }""")
+        p.mouse.click(*pos)
+        p.locator('#story').click()
+        p.evaluate("""()=>{
+          const node=document.querySelector('#story').firstChild;
+          getSelection().setBaseAndExtent(node,19,node,22);
+        }""")
+        p.keyboard.up('ArrowRight')
+        p.wait_for_function("notes.at(-1)?.text==='hold'")
+        self.assertIn('保留原选区',p.evaluate('toolbox.textContent'))
+        self.assertNotIn('hold',p.evaluate('sent'))
+        p.locator('#story').dblclick(position={'x':130,'y':8})
+        p.evaluate("""()=>{
+          const node=document.querySelector('#story').firstChild;
+          getSelection().setBaseAndExtent(node,19,node,23);
+        }""")
+        p.keyboard.up('ArrowRight')
+        p.wait_for_function("toolbox.textContent.includes('hold on')")
+        pos=p.evaluate("""()=>{
+          const r=[...toolbox.querySelectorAll('button')].find(b=>b.textContent==='Save').getBoundingClientRect();
+          return [r.x+r.width/2,r.y+r.height/2];
+        }""")
+        p.mouse.click(*pos)
+        p.wait_for_function("notes.at(-1)?.type==='save'")
+        self.assertEqual(p.evaluate('notes.at(-1).sentence'),'Please hold on.')
+
+    def test_learning_center(self):
+        p = self.page
+        folder = Path(__file__).resolve().parents[1]/'web'/'static'
+        p.set_content((folder/'index.html').read_text(encoding='utf8'))
+        p.evaluate("""() => {
+          window.$=s=>document.querySelector(s);
+          window.esc=t=>t;
+          window.localAction=async(path,data)=>path.endsWith('list') ?
+            {ok:true,today:'2026-01-01',items:[{id:1,title:'inhibit',kind:'单词',depth:1,due:'2026-01-01',
+              examples:[{sentence:'Fear can inhibit growth.',site:'https://example.org/',page:'文摘',day:'2026-01-01'}]}]} :
+            data.answers ? {ok:true,feedback:'用法准确',passed:true,depth:1,due:'2026-01-03'} :
+            {ok:true,questions:['适合这个语境吗？'],revision:1};
+        }""")
+        p.add_script_tag(content=(folder/'notebook.js').read_text(encoding='utf8'))
+        p.locator('[data-view=archive]').click()
+        p.locator('#reading-start').click()
+        p.locator('#reading textarea').fill('适合')
+        p.locator('[data-reading=submit]').click()
+        self.assertIn('用法准确',p.locator('#reading-round').inner_text())
 
     def test_tools_do_not_translate(self):
         p = self.page

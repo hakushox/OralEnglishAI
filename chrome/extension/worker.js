@@ -12,7 +12,36 @@ function update(task) {
   writes = writes.then(task).catch(()=>{});
   return writes;
 }
+// 查询计数与收藏走独立的短连接，避免等待网页翻译或每次划词都启动 Python。
+let notesPort, notesIdle;
+const waiting=[];
+function noteRequest(data,reply) {
+  clearTimeout(notesIdle);
+  if(!notesPort) {
+    const port=notesPort=chrome.runtime.connectNative(host);
+    port.onMessage.addListener(response=>{
+      waiting.shift()?.(response);
+      if(!waiting.length) notesIdle=setTimeout(()=>{
+        port.disconnect();
+        if(notesPort===port) notesPort=null;
+      },20000);
+    });
+    port.onDisconnect.addListener(()=>{
+      void chrome.runtime.lastError;
+      if(port!==notesPort) return;
+      notesPort=null;
+      waiting.splice(0).forEach(done=>done({error:'笔记组件未连接'}));
+    });
+  }
+  waiting.push(reply);
+  notesPort.postMessage(data);
+}
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
+  if (m.note && s.id===chrome.runtime.id && s.tab && s.frameId===0 && /^https?:/.test(s.url) &&
+      ['seen','save'].includes(m.note.type)) {
+    noteRequest({...m.note,url:s.url.split(/[?#]/)[0]},reply);
+    return true;
+  }
   if (s.url !== chrome.runtime.getURL('popup.html') || !/^navigation:https?:/.test(m.cacheSite)) return;
   const key = m.cacheSite;
   update(()=>m.enable ? chrome.storage.local.set({[key]:{}}) : chrome.storage.local.remove(key)).then(()=>reply(true));
@@ -100,7 +129,7 @@ chrome.runtime.onConnect.addListener(client => {
         if (!hold) timer = setTimeout(close, 20000);
       });
     }
-    channel.postMessage({texts,mode:request.mode,cloudBlocked:request.cloudBlocked});
+    channel.postMessage({texts,lookup:!!request.lookup,mode:request.mode,cloudBlocked:request.cloudBlocked});
     timer = setTimeout(() => {
       close();
       busy = false;

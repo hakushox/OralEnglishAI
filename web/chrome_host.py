@@ -33,6 +33,11 @@ def translate(request, session=None):
         return {'ready': True}
     if request == {'type': 'status'}:
         return policy()[2]
+    if request.get('type') in ('seen','save'):
+        from web import notebook
+        if request['type'] == 'seen':
+            return {'count': notebook.seen(request['text'])}
+        return notebook.save(request)
     texts, mode = request.get('texts'), request.get('mode')
     if (mode not in ('local', 'follow', 'cloud') or not isinstance(texts, list)
             or not 1 <= len(texts) <= 16
@@ -47,7 +52,11 @@ def translate(request, session=None):
         session.denied = True
     items = {f'p{i}': value for i, value in enumerate(texts)}
     schema = structured.record(**dict.fromkeys(items, structured.TEXT))
-    messages = [{'role': 'system', 'content': PROMPT},
+    prompt = PROMPT
+    if request.get('lookup') and len(texts)==1:
+        from web.prompts import READING_LOOKUP_SYSTEM_PROMPT
+        prompt = READING_LOOKUP_SYSTEM_PROMPT
+    messages = [{'role': 'system', 'content': prompt},
                 {'role': 'user', 'content': json.dumps(items, ensure_ascii=False)}]
     devices, target = (True,), ''
     if mode != 'local':
