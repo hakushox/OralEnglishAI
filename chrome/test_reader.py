@@ -139,17 +139,12 @@ class ReaderPageTests(unittest.TestCase):
     def test_pick_only(self):
         p = self.page
         p.wait_for_selector('footer a > span')
-        def click(label):
-            pos = p.evaluate("""label=>{
-              const b=[...toolbox.querySelectorAll('button')].find(b=>b.textContent===label);
-              const r=b.getBoundingClientRect();
-              return [r.x+r.width/2,r.y+r.height/2];
-            }""",label)
-            p.mouse.click(*pos)
+        click=self.tool
         click('划词')
         p.locator('p').first.dblclick(position={'x':15,'y':8})
         p.wait_for_function("toolbox.textContent.includes('Save')")
-        self.assertFalse(p.evaluate("sent.includes('Repeated')"))
+        p.wait_for_function("sent.includes('Repeated') && toolbox.textContent.includes('示例译文')")
+        self.assertEqual(p.evaluate("sent.filter(t=>t==='Repeated').length"),1)
         click('Save')
         p.wait_for_function("toolbox.textContent.includes('Saved')")
         self.assertEqual(p.evaluate("notes.at(-1).sentence"),'Repeated text')
@@ -162,8 +157,16 @@ class ReaderPageTests(unittest.TestCase):
         click('')
         p.wait_for_selector('#new > span')
 
+    def reveal(self):
+        self.page.mouse.move(*self.page.evaluate("""()=>{
+          const r=toolbox.querySelector('canvas').getBoundingClientRect();
+          return [r.x+r.width/2,r.y+r.height/2];
+        }"""))
+
     def tool(self,label):
         p=self.page
+        if p.evaluate("label=>[...toolbox.querySelectorAll('.rail button')].some(b=>b.textContent===label)",label):
+            self.reveal()
         pos=p.evaluate("""label=>{
           const b=[...toolbox.querySelectorAll('button')].find(b=>b.textContent===label);
           const r=b.getBoundingClientRect();
@@ -186,7 +189,8 @@ class ReaderPageTests(unittest.TestCase):
         self.assertFalse(p.evaluate("notes.some(n=>n.type!=='saved')"))
         p.locator('p').first.dblclick(position={'x':15,'y':8})
         p.wait_for_function("notes.some(n=>n.type==='append')")
-        self.assertFalse(p.evaluate("sent.includes('Repeated')"))
+        p.wait_for_function("sent.includes('Repeated') && toolbox.textContent.includes('示例译文')")
+        self.assertEqual(p.evaluate("sent.filter(t=>t==='Repeated').length"),1)
 
     def test_button_hover_and_notes(self):
         p=self.page
@@ -215,7 +219,53 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_function("notes.some(n=>n.text==='lay')")
         self.assertIn('原文搭配lay out',p.evaluate('toolbox.textContent'))
         p.wait_for_function("toolbox.querySelector('strong').parentElement.hidden")
-        self.assertFalse(p.evaluate("sent.includes('lay')"))
+        self.assertEqual(p.evaluate("sent.filter(t=>t==='lay').length"),1)
+
+    def test_fold_and_poses(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        pose=lambda:p.evaluate("toolbox.querySelector('canvas').dataset.pose")
+        self.assertEqual(pose(),'read')
+        self.assertTrue(p.evaluate("toolbox.querySelector('.rail').offsetWidth<52"))
+        self.reveal()
+        self.assertTrue(p.evaluate("toolbox.querySelector('.rail').innerText.includes('全文翻译中')"))
+        self.tool('划词')
+        self.assertEqual(pose(),'study')
+        self.tool('')
+        self.assertEqual(pose(),'inspect')
+        self.tool('划词')
+        self.assertEqual(pose(),'idle')
+        p.mouse.move(200,200)
+        p.wait_for_function("toolbox.querySelector('.rail').offsetWidth<52")
+
+    def test_repeat_pending_and_tail(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        self.tool('划词')
+        p.evaluate('window.delay=600')
+        for _ in range(2):
+            p.locator('p').first.dblclick(position={'x':15,'y':8})
+            p.wait_for_timeout(80)
+        p.wait_for_function("toolbox.textContent.includes('示例译文')")
+        p.wait_for_timeout(150)
+        self.assertEqual(p.evaluate("sent.filter(x=>x==='Repeated').length"),1)
+        self.assertTrue(p.evaluate("""()=>{
+          const tail=toolbox.querySelector('i').getBoundingClientRect();
+          const card=toolbox.querySelector('strong').parentElement.getBoundingClientRect();
+          const owl=toolbox.querySelector('canvas').getBoundingClientRect();
+          return tail.left<card.right && tail.right>card.right+10 && tail.right<owl.left;
+        }"""))
+
+    def test_invalidated(self):
+        p=self.page
+        errors=[]
+        p.on('pageerror',lambda exc:errors.append(str(exc)))
+        p.wait_for_selector('footer a > span')
+        p.evaluate("chrome.runtime.id=undefined")
+        self.tool('划词')
+        p.wait_for_function("document.body.innerText.includes('请刷新此页')")
+        self.assertFalse(p.evaluate('toolbox.host.isConnected'))
+        self.assertEqual(errors,[])
 
     def test_old_note_details(self):
         p=self.page
@@ -279,11 +329,7 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_selector('footer a > span')
         p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<p id="story">First line. Please hold on. Last line.</p>')""")
         p.wait_for_selector('#story > span')
-        pos=p.evaluate("""()=>{
-          const r=[...toolbox.querySelectorAll('button')].find(b=>b.textContent==='划词').getBoundingClientRect();
-          return [r.x+r.width/2,r.y+r.height/2];
-        }""")
-        p.mouse.click(*pos)
+        self.tool('划词')
         p.locator('#story').click()
         p.evaluate("""()=>{
           const node=document.querySelector('#story').firstChild;
@@ -292,7 +338,7 @@ class ReaderPageTests(unittest.TestCase):
         p.keyboard.up('ArrowRight')
         p.wait_for_function("notes.at(-1)?.text==='hold'")
         self.assertIn('保留原选区',p.evaluate('toolbox.textContent'))
-        self.assertNotIn('hold',p.evaluate('sent'))
+        p.wait_for_function("sent.includes('hold')")
         p.locator('#story').dblclick(position={'x':130,'y':8})
         p.evaluate("""()=>{
           const node=document.querySelector('#story').firstChild;

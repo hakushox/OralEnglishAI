@@ -8,6 +8,24 @@
   const paragraph = 'p,h1,h2,h3,h4,h5,h6,blockquote,figcaption,dd,dt,summary,button,a,th,td,caption';
   const mine = new WeakSet();
   let session;
+  // 扩展重载后，旧页面仍可能保留事件监听器。只清理当前会话并提示一次。
+  function alive(s,error){
+    if(session!==s)return false;
+    try{
+      if(chrome.runtime?.id && !/extension context invalidated/i.test(error?.message||''))return true;
+    }catch{}
+    end();
+    const tip=element();
+    tip.style.cssText+='position:fixed!important;right:12px!important;bottom:18px!important;z-index:2147483647!important;background:#191d1b!important;color:#ffda92!important;padding:12px!important;border-radius:14px!important;font:14px system-ui!important';
+    tip.textContent='网页阅读已更新，请刷新此页后重新打开扩展。';
+    document.body?.append(tip);
+    setTimeout(()=>tip.remove(),6000);
+    return false;
+  }
+  async function storage(s,method,arg){
+    try{return await chrome.storage.local[method](arg);}
+    catch(error){alive(s,error);return {};}
+  }
   // 目录锚点不改变文章，散列路由切换则停止处理，避免跨页发送。
   function samePage(s) {
     if (s.url === location.href) return true;
@@ -206,9 +224,9 @@
   function report(s) {
     const action=s.paused?'全文翻译':'结束翻译';
     s.message=s.error || (s.busy?'翻译中':s.paused?'':'全文翻译中');
-    s.label.hidden=!s.error;
-    if(s.error)s.reveal();
-    s.label.textContent=s.error||'';
+    s.label.hidden=s.paused&&!s.error;
+    s.label.textContent=s.error||(!s.paused?'全文翻译中':'');
+    s.refreshOwl();
     s.grip.dataset.tip=s.grip.title=action+' · 拖动可贴边';
     s.grip.setAttribute('aria-label',action);
     s.grip.setAttribute('aria-pressed',String(!s.paused));
@@ -229,14 +247,14 @@
       b.title = b.dataset.tip = title;
       b.textContent = label;
       b.style.cssText = 'font:inherit;white-space:nowrap;cursor:pointer;border:0;color:#efc474;background:#34332d;padding:4px 9px;border-radius:14px';
-      b.onclick = e => { b.blur(); if (e.isTrusted) action(); };
+      b.onclick = e => { b.blur(); if (e.isTrusted&&alive(s)) action(); };
       box.append(b);
       return b;
     }
     let dock = {right:true, ratio:.75}, drag, moved = false, timer;
     const style = document.createElement('style');
     style.textContent = `
-      .folded:not(:hover):not(:focus-within) > :not(:first-child) {display:none}
+      .folded:not(:hover):not(:focus-within) > :not(:first-child) {display:none!important}
       .folded:not(:hover):not(:focus-within) {opacity:.86}
       button:hover {filter:brightness(1.35)}
       button:not(:first-child)[aria-pressed=true],.rail>div button[aria-pressed=true]{outline:1px solid #efc474;background:#604922!important}
@@ -244,10 +262,10 @@
       .rail{max-height:92vh;overflow:auto;scrollbar-width:none}
       .rail span{width:72px;overflow-wrap:anywhere;font-size:11px;text-align:center}
       .rail button:not(:first-child){width:100%}
-      .rail.folded:not(:hover):not(:focus-within){border-radius:50%}
+      .rail.folded:not(:hover):not(:focus-within){border-radius:50%!important}
 
     `;
-    box.className='rail';
+    box.className='rail folded';
     root.append(style);
     function place() {
       const side = dock.right ? 'right' : 'left';
@@ -260,7 +278,12 @@
       panel.style.setProperty('top',top+'px','important');
       if(s.preview){
         s.preview.style[dock.right?'left':'right']='auto';
-        s.preview.style[dock.right?'right':'left']='calc(100% + 4px)';
+        s.preview.style[dock.right?'right':'left']='calc(100% + 10px)';
+          tail.style[dock.right?'left':'right']='auto';
+          tail.style[dock.right?'right':'left']='calc(100% - 5px)';
+          tail.style[dock.ratio>.5?'top':'bottom']='auto';
+          tail.style[dock.ratio>.5?'bottom':'top']='16px';
+          tail.style.transform=dock.right?'none':'scaleX(-1)';
         s.preview.style.width='min(300px,calc(100vw - '+(box.offsetWidth+44)+'px))';
         s.preview.style[dock.ratio>.5?'top':'bottom']='auto';
         s.preview.style[dock.ratio>.5?'bottom':'top']='0';
@@ -270,11 +293,11 @@
     function foldLater() {
       clearTimeout(timer);
       timer = setTimeout(()=>{
-        if (!drag && !s.error && !box.matches(':hover,:focus-within')) {
+        if (!drag && !box.matches(':hover,:focus-within')) {
           box.classList.add('folded');
           place();
         }
-      },1800);
+      },340);
     }
     s.reveal = () => {
       box.classList.remove('folded');
@@ -311,22 +334,27 @@
       drag = null;
       if (moved) {
         dock = {right:e.clientX>innerWidth/2,ratio:Math.max(0,Math.min(1,e.clientY/innerHeight))};
-        chrome.storage.local.set({dock});
+        storage(s,'set',{dock});
       }
       place();
       foldLater();
     };
     box.onpointerenter = s.reveal;
+    box.onfocusin = s.reveal;
+    box.onfocusout = foldLater;
     box.onpointerleave = foldLater;
     window.addEventListener('resize',place,{signal:s.events.signal});
     s.cleanup = () => clearTimeout(timer);
-    chrome.storage.local.get('dock').then(data=>{
+    storage(s,'get','dock').then(data=>{
       if (!drag && !moved && data.dock && session===s) { dock=data.dock; place(); }
     });
     const preview = s.preview = document.createElement('div');
     preview.style.cssText = 'position:absolute;width:min(300px,78vw);background:#191d1b;color:#faf5e9;padding:12px 15px;border:1px solid #ffffff30;border-radius:14px;box-shadow:0 6px 22px #0003;font:15px/1.6 system-ui;overflow:auto;overflow-wrap:anywhere;max-height:38vh';
     preview.hidden = true;
-    root.append(preview);
+    const tail=document.createElement('i');
+    tail.style.cssText='position:absolute;width:18px;height:16px;background:#191d1b;clip-path:polygon(0 0,100% 48%,0 100%);pointer-events:none';
+    tail.hidden=true;
+    root.append(preview,tail);
     const opt={signal:s.events.signal,passive:true};
     window.speechSynthesis?.getVoices();
     let dismissTimer,autoTimer,hoverTimer,hoverTarget,hoverText,pointed;
@@ -347,7 +375,7 @@
       clearMark();
       if(s.queued?.keep)s.backlog.push(s.queued);
       s.selection=s.queued=null;
-      preview.hidden=true;
+      preview.hidden=tail.hidden=true;
     };
     function showCard(){
       preview.replaceChildren();
@@ -356,7 +384,7 @@
     }
     const hideLater=()=>{
       clearTimeout(dismissTimer);
-      const waiting=s.selection && (s.selection===s.queued||s.selection===s.activeSelection);
+      const waiting=s.selection && (s.selection===s.queued||s.selection===s.activeSelection||s.selection===s.activeSelection?.follower);
       dismissTimer=setTimeout(()=>{if (!preview.matches(':hover,:focus-within')) s.dismiss();},waiting?15000:3000);
     };
     preview.onpointerenter=()=>clearTimeout(dismissTimer);
@@ -364,7 +392,8 @@
     preview.onfocusout=preview.onpointerleave;
     preview.style.whiteSpace='pre-line';
     const send=async note=>{
-      try{return await chrome.runtime.sendMessage({note});}catch{return null;}
+      if(!alive(s))return null;
+      try{return await chrome.runtime.sendMessage({note});}catch(error){alive(s,error);return null;}
     };
     s.pickButton=button('开关划词，右侧箭头设置取词方式','划词',()=>{
       clearTimeout(hoverTimer);
@@ -397,7 +426,7 @@
       b.textContent=label;
       b.dataset.tip=b.title=tip;
       b.style.cssText='cursor:pointer;background:#f4cc80;border:0;border-radius:16px;padding:6px 11px;margin:9px 5px 0 0;color:#211a10;font:600 13px system-ui';
-      b.onclick=e=>{b.blur();if(e.isTrusted) fn(b);};
+      b.onclick=e=>{b.blur();if(e.isTrusted&&alive(s)) fn(b);};
       preview.append(b);
       return b;
     }
@@ -470,6 +499,7 @@
       s.dismiss();
       const {raw,text,sentence,suggestion}=info;
       mark(info);
+      tail.hidden=false;
       showCard();
       const title=document.createElement('strong'), line=document.createElement('div');
       title.textContent=text;
@@ -489,14 +519,14 @@
         preview.append(phrase);
       }
       hideLater();
-      const valid=()=>entry===s.selection && samePage(s);
+      const valid=()=>entry===s.selection && session===s && samePage(s);
       const extra=document.createElement('div');
       extra.style.cssText='font:13px/1.65 system-ui;white-space:pre-line;color:#ede5d6;margin-bottom:6px';
       preview.append(extra);
       const data={text,sentence,kind:info.fragment?'片段':classify(text),page:document.title.slice(0,300)};
       function display(){
         const [brief,...rest]=entry.meaning.split('\n');
-        line.textContent=entry.expanded?brief:brief.slice(0,160);
+        line.textContent=(entry.expanded?brief:brief.slice(0,160))||entry.problem||'正在查询…';
         extra.hidden=!entry.expanded;
         extra.textContent=entry.expanded?rest.join('\n'):'';
         if(entry.expanded && !detailed(entry.meaning)) extra.textContent+='\n'+(entry.problem||'正在整理搭配和例句…');
@@ -515,6 +545,12 @@
         if(detailed(entry.meaning)||(!entry.expanded&&entry.meaning))return;
         entry.problem='';
         if(s.activeSelection===entry || s.queued===entry) return;
+        // 重新划到同一原句时复用尚未返回的查询。
+        if(s.activeSelection?.key===entry.key){
+          s.activeSelection.follower=entry;
+          hideLater();
+          return;
+        }
         if(!entry.meaning)line.textContent='正在查询…';
         s.queued=entry;
         hideLater();
@@ -554,9 +590,12 @@
         if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
           icon.animate([{transform:'translateY(0)'},{transform:'translateY(-4px)'},{transform:'translateY(0)'}],{duration:390});
         const today=new Date().toDateString();
-        if(r.today>=10 && (await chrome.storage.local.get('reminded')).reminded!==today && valid()){
-          preview.append('\n今天已收录 '+r.today+' 条，有空去学习中心练一轮吧。');
-          chrome.storage.local.set({reminded:today});
+        if(r.today>=10 && (await storage(s,'get','reminded')).reminded!==today && valid()){
+          const reminder=document.createElement('div');
+          reminder.style.cssText='font:14px/1.5 system-ui;color:#ffda92;margin-bottom:6px';
+          reminder.textContent='今天记了 '+r.today+' 条啦，去学习中心练一轮吧！';
+          preview.prepend(reminder);
+          storage(s,'set',{reminded:today});
         }
         if(valid()) hideLater();
       });
@@ -577,7 +616,7 @@
           entry.stored=!!r.known;
           if(r.meaning && (!entry.meaning||detailed(r.meaning))){entry.meaning=r.meaning;display();}
         }
-        if(s.paused && !entry.meaning) lookup();
+        if(!entry.meaning) lookup();
       });
       if(!hover && !info.fragment) autoTimer=setTimeout(append,1100);
       const more=action('更多解释','查看搭配、例句和使用场景，缺少时使用当前引擎查询',async b=>{
@@ -591,12 +630,15 @@
       });
       if(text.length<300 && 'speechSynthesis' in window){
         action('朗读','用设备上的英语语音朗读',b=>{
-          const synth=window.speechSynthesis;
-          const voice=synth.getVoices().find(v=>v.localService&&/^en[-_]/i.test(v.lang));
-          if(!voice){b.textContent='暂无本地英语语音';return;}
-          const speech=new SpeechSynthesisUtterance(text);
-          speech.voice=voice;speech.lang=voice.lang;
-          synth.speak(speech);
+          try{
+            const synth=window.speechSynthesis;
+            const voice=synth.getVoices().find(v=>v.localService&&/^en[-_]/i.test(v.lang));
+            if(!voice){b.textContent='暂无本地英语语音';return;}
+            const speech=new SpeechSynthesisUtterance(text);
+            speech.voice=voice;speech.lang=voice.lang;
+            speech.onerror=()=>{if(valid())b.textContent='朗读失败，请重试';};
+            synth.speak(speech);
+          }catch(error){if(alive(s,error))b.textContent='朗读失败，请重试';}
         });
       }
       if(text!==raw) action('保留原选区','撤销自动补全',()=>choose({...info,text:raw,term:info.rawRange,fragment:true,suggestion:null}));
@@ -617,7 +659,7 @@
       choose({...context(range,raw),rawRange:range});
     };
     function inspect(target,x,y){
-      if(!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
+      if(!alive(s)||!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
       // 按文本位置命中，按钮禁止选中时用实际单词矩形兜底，不提交整个控件。
       const link=target.closest('a,button,[role=button],[role=link]');
       const hit=(node,offset)=>{
@@ -732,7 +774,7 @@
     report(s);
   }
   function disconnect(s) {
-    s.port?.disconnect();
+    try{s.port?.disconnect();}catch{}
     s.port = null;
     s.busy = false;
   }
@@ -765,7 +807,7 @@
   }
   function schedule() {
     const s = session;
-    if (!s || s.busy || document.hidden) return;
+    if (!s || s.busy || document.hidden || !alive(s)) return;
     if ((s.queued||s.backlog.length) && samePage(s)) {
       const next = s.queued||s.backlog.shift();
       s.queued = null;
@@ -837,12 +879,29 @@
     submit(s,texts,navigation);
   }
   function submit(s,texts,navigation,selection = null) {
+    if(!alive(s))return;
+    try{dispatch(s,texts,navigation,selection);}
+    catch(error){
+      if(!alive(s,error))return;
+      disconnect(s);
+      s.activeSelection=null;
+      s.error='连接中断，请重新打开扩展';
+      if(selection){
+        selection.problem=s.error;
+        selection.failed?.(s.error);
+        if(s.selection===selection)selection.display();
+      }
+      report(s);
+    }
+  }
+  function dispatch(s,texts,navigation,selection){
     s.busy = true;
     s.activeSelection = selection;
     report(s);
     if (!s.port) {
       const port = s.port = chrome.runtime.connect({name:'reader'});
       port.onDisconnect.addListener(() => {
+        if(!alive(s))return;
         void chrome.runtime.lastError;
         if (session !== s || s.port !== port) return;
         s.port = null;
@@ -851,7 +910,8 @@
         if(failed){
           failed.problem='查询连接中断，请重试';
           failed.failed?.(failed.problem);
-          if(s.selection===failed)failed.display();
+          if(failed.follower)failed.follower.problem=failed.problem;
+          if(s.selection && (s.selection===failed||s.selection===failed.follower))s.selection.display();
         }
         if (s.busy) {
           s.busy = false;
@@ -880,10 +940,13 @@
             selected.problem=r.error||'未获得完整解释，请重试。';
             selected.failed?.(selected.problem);
           }
-          if(s.selection===selected){
-            selected.display();
-            if(!selected.meaning)selected.line.textContent=selected.problem;
+          const follower=selected.follower;
+          if(follower){
+            follower.meaning=selected.meaning;
+            follower.problem=selected.problem;
+            follower.persist?.();
           }
+          if(s.selection && (s.selection===selected||s.selection===follower))s.selection.display();
           report(s);
           schedule();
           return;

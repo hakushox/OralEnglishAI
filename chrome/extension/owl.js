@@ -19,13 +19,16 @@ function owl(k,t,small){
   lean=peek;focus=peek; y=-.48*peek+.44*pulse(8.81,9.16,10,10.44);
   shut=blink(.14,2.25,4.01,6.24,8.52,10.82,11.16);
   flap=.15*peek;
- }else if(k===1){
+ }else if(k===1||k===4){
   read=1-pulse(3.76,4.32,5.69,6.34)-pulse(9.84,10.26,10.93,11.48);
   const sweep=(a,b)=>-pulse(a,a+.13,a+.16,b)+pulse(a+.16,b,b+.04,b+.2);
   x=.81*(sweep(.21,1.62)+sweep(1.79,3.46)+sweep(6.36,7.88)+sweep(8.05,9.6));
   y=read*.83-.22; yaw=.42*x;tilt=x*.07-.15*pulse(4.18,4.62,5.61,6);
   shut=blink(1.65,3.77,5.98,7.92,10.03,11.14);turn=step(4.51,5.44);
   focus=.27*(1-read);
+ }else if(k===3){
+  x=.6*sin(t*PI/3);yaw=.45*x;tilt=.11*x;focus=.7;
+  y=.32*cos(t*PI/2);shut=blink(2.72,5.4,8.66,11.33);
  }else{
   snooze=pulse(1.2,3.58,6.22,6.52);
   const dip=pulse(5.8,6.2,6.27,6.5),startle=pulse(6.25,6.53,6.56,6.98);
@@ -72,7 +75,7 @@ function owl(k,t,small){
  });
  });
  if(rub>.01) wing(1,-rub*(2.74+.15*sin(t*15)));
- if(k===1)group(0,52-breath*.4,0,1,1,()=>{
+ if(k===1||k===4)group(0,52-breath*.4,0,1,1,()=>{
  for(let s of [-1,1])group(0,0,0,s,1,()=>{
  path('M0 -5 Q20 -18 48 -12L43 23Q20 19 0 30Z','#205b52');
  path('M0 -8 Q20 -21 44 -15L39 16Q18 14 0 24Z',grad(-21,23,'#fff4c9','#ead7a6'));
@@ -81,6 +84,16 @@ function owl(k,t,small){
  oval(45,3,9,14,'#b9371c');
  });
  if(turn>0&&turn<1)group(0,0,0,cos(turn*PI),1,()=>path('M0 -8 Q24 '+(-21-31*sin(turn*PI))+' 43 -16 L37 17 Q15 12 0 24Z','#fff6cd'));
+ });
+ // 镜片跟随视线移动，双模式下向书页倾斜。
+ if(k===3||k===4)group(27+10*x,-20-breath+read*14+5*y,-.12+.12*wave,1,1,()=>{
+   c.lineCap='round';
+   path('M21 22L45 55',null,'#332e3a',17);
+   path('M21 22L45 55',null,'#ffbd51',10);
+   oval(40,47,11,10,'#c84b24');
+   oval(0,0,35,35);c.strokeStyle='#193343';c.lineWidth=6;c.stroke();
+   oval(0,0,29,29,'#77e5fa38');c.strokeStyle='#77e5fa';c.lineWidth=7;c.stroke();
+   path('M-17 -9 Q-12 -21 1 -21',null,'#fff',4);
  });
  });
 }
@@ -94,7 +107,8 @@ function owl(k,t,small){
    clearTimeout(timer);
    if(document.hidden || s.events.signal.aborted) return;
    const now=performance.now();
-   const next=motion.matches ? 0 : (!s.paused||s.pick) ? 1 : now-last>50000 ? 2 : 0;
+   const next=s.pick ? (s.paused?3:4) : !s.paused ? 1 : !motion.matches&&now-last>50000 ? 2 : 0;
+   icon.dataset.pose=['idle','read','sleep','inspect','study'][next];
    if(next!==state){state=next;start=now;}
    c.setTransform(.48,0,0,.48,48,46);
    c.clearRect(-100,-100,200,200);
@@ -109,6 +123,7 @@ function owl(k,t,small){
  document.addEventListener('visibilitychange',draw,opt);
  motion.addEventListener('change',draw,opt);
  s.events.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
+ s.refreshOwl=draw;
  draw();
 };
 })();
