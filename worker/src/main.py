@@ -41,12 +41,58 @@ async def cloud(env, data):
     options = dict(method='POST', redirect='error', body=json.dumps(data),
                    headers={'Authorization': 'Bearer ' + env.GROQ_API_KEY,
                             'Content-Type': 'application/json'})
-    r = await fetch(URL, to_js(options, dict_converter=Object.fromEntries))
-    if r.status == 429:
-        raise HTTPException(429, '上游额度不足')
-    if not r.ok:
-        raise ValueError
-    return json.loads(await r.text())
+    init = to_js(options, dict_converter=Object.fromEntries)
+    try:
+        r = await fetch(URL, init)
+        return r.status, await r.text()
+    except Exception:
+        raise HTTPException(502, 'Worker 请求 Groq 或读取响应失败') from None
+
+
+async def local_request(key, data):
+    import httpx
+    try:
+        async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
+            r = await client.post(URL, json=data, headers={'Authorization': 'Bearer '+key})
+            return r.status_code, r.text
+    except httpx.TimeoutException:
+        raise HTTPException(504, 'Groq 请求超时') from None
+    except httpx.RequestError:
+        raise HTTPException(502, '本机连接 Groq 失败') from None
+
+
+def translations(status, body, count):
+    # 上游错误正文可能包含原文，只按已知错误码分类，不回传正文或异常。
+    if status == 429:
+        raise HTTPException(429, 'Groq 限流或额度不足')
+    if status in (408, 504):
+        raise HTTPException(504, 'Groq 请求超时')
+    if not 200 <= status < 300:
+        try:
+            code = json.loads(body)['error']['code']
+        except (ValueError, TypeError, KeyError, RecursionError):
+            code = None
+        if status == 401 or code == 'invalid_api_key':
+            reason = 'Groq 密钥验证失败'
+        elif code in ('model_not_found', 'model_decommissioned', 'model_not_allowed'):
+            reason = 'Groq 模型不存在、已停用或未获授权'
+        elif status == 403:
+            reason = 'Groq 拒绝访问，请检查权限'
+        elif code == 'json_validate_failed':
+            reason = 'Groq 未生成有效的 JSON'
+        elif status in (400, 422):
+            reason = 'Groq 拒绝请求参数'
+        else:
+            reason = 'Groq 请求失败'
+        raise HTTPException(502, f'{reason}（上游 HTTP {status}）')
+    try:
+        result = json.loads(body)
+    except (ValueError, RecursionError):
+        raise HTTPException(502, 'Groq 响应不是有效的 JSON') from None
+    try:
+        return parse(result, count)
+    except (ValueError, TypeError, KeyError, IndexError, RecursionError):
+        raise HTTPException(502, 'Groq 译文格式错误或内容不完整') from None
 
 
 @app.post('/translate')
@@ -56,7 +102,7 @@ async def translate(request: Request):
     if local:
         import os
         token = os.getenv('PILOT_TOKEN', '')
-        model = os.getenv('GROQ_MODEL', 'llama-3.1-8b-instant')
+        model = os.getenv('GROQ_MODEL', 'openai/gpt-oss-120b')
         key = os.getenv('GROQ_API_KEY', '')
         mock = os.getenv('PILOT_MOCK') == '1'
     else:
@@ -68,7 +114,7 @@ async def translate(request: Request):
         raise HTTPException(503, '私测服务尚未配置')
     if not secrets.compare_digest(request.headers.get('authorization','').encode(),
                                   ('Bearer ' + token).encode()):
-        raise HTTPException(401, '私测授权无效')
+        raise HTTPException(401, '私测令牌缺失或无效')
     if local:
         now = time.monotonic()
         recent = [t for t in getattr(app.state, 'recent', []) if now-t < 60]
@@ -100,20 +146,15 @@ async def translate(request: Request):
         return dict(source='模拟响应', translations=['模拟译文'] * len(texts))
     try:
         query = payload(texts, model)
-        if local:
-            import httpx
-            async with httpx.AsyncClient(timeout=25,trust_env=False) as client:
-                r = await client.post(URL, json=query, headers={'Authorization':'Bearer '+key})
-                if r.status_code == 429:
-                    raise HTTPException(429, '上游额度不足')
-                result = r.raise_for_status().json()
-        else:
-            result = await asyncio.wait_for(cloud(env, query), timeout=25)
-        values = parse(result, len(texts))
+        call = local_request(key, query) if local else cloud(env, query)
+        status, raw = await asyncio.wait_for(call, timeout=25)
     except HTTPException:
         raise
+    except asyncio.TimeoutError:
+        raise HTTPException(504, 'Groq 请求超时') from None
     except Exception:
-        raise HTTPException(502, '翻译服务暂不可用或返回不完整') from None
+        raise HTTPException(502, '翻译服务构造或执行请求失败') from None
+    values = translations(status, raw, len(texts))
     return JSONResponse(dict(source=model, translations=values), headers={'Cache-Control':'no-store'})
 
 
