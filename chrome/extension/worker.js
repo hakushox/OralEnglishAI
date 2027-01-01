@@ -38,9 +38,17 @@ function noteRequest(data,reply) {
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if (m.note && s.id===chrome.runtime.id && s.tab && s.frameId===0 && /^https?:/.test(s.url) &&
-      ['saved','save','enrich','append','recent','open','desktop','speech'].includes(m.note.type)) {
+      ['reminder','saved','save','enrich','append','recent','open','desktop','speech'].includes(m.note.type)) {
     const data={...m.note,url:s.url.split(/[?#]/)[0]};
-    if(data.type==='speech'){
+    if(data.type==='reminder'){
+      // 串行领取每日提示，多个标签同时打开也只出现一次。
+      update(async()=>{
+        const today=new Date().toDateString();
+        if((await chrome.storage.local.get('reminded')).reminded===today)return false;
+        await chrome.storage.local.set({reminded:today});
+        return true;
+      }).then(show=>reply({show:!!show}));
+    }else if(data.type==='speech'){
       // 与笔记读取分开，长音频分帧传输。
       const port=chrome.runtime.connectNative(host);
       let audio='',done=false;
@@ -99,6 +107,21 @@ function remember(key, keys, translations) {
     await chrome.storage.local.set({[key]:Object.fromEntries(recent)});
   });
 }
+// 共用排队顺序，授权连接仍按页隔离。智能可能回退本地，和本地共用一个名额。
+const queue=[], running=new Set();
+// 分别保留最近一个普通连接和两个已授权连接，不在页面间转交凭据。
+const idlePools=[new Set(),new Set()];
+function pump(){
+  while(running.size<2){
+    const localBusy=[...running].some(job=>job.local);
+    const ready=job=>!job.hidden && !(job.local && localBusy);
+    const job=queue.find(j=>j.lookup && ready(j)) || queue.find(ready);
+    if(!job)return;
+    queue.splice(queue.indexOf(job),1);
+    running.add(job);
+    job.started=job.run().catch(job.fail);
+  }
+}
 chrome.runtime.onConnect.addListener(client => {
   const s = client.sender;
   if (s.id !== chrome.runtime.id || !s.tab || s.frameId !== 0 ||
@@ -107,58 +130,107 @@ chrome.runtime.onConnect.addListener(client => {
     return;
   }
   const key = 'navigation:' + new URL(s.url).origin;
-  let channel, timer, pending, hold = false, busy = false, closed = false;
-  function close() {
+  let channel,timer,current,hidden=false,hold=false;
+  function unpark(){
     clearTimeout(timer);
-    channel?.disconnect();
-    channel = null;
+    for(const pool of idlePools)pool.delete(close);
   }
-  client.onDisconnect.addListener(()=>{closed=true; close();});
-  client.onMessage.addListener(async request => {
-    if (busy || !['local','follow','cloud'].includes(request.mode) || !Array.isArray(request.texts)) return;
-    clearTimeout(timer);
-    busy = true;
-    const cache = request.navigation?.length ? await readCache(key,request).catch(()=>({})) : {};
-    if (closed) return;
-    const matches = cache.matches || {};
-    const texts = request.texts.filter((_,i)=>!matches[i]);
-    const hits = request.texts.length - texts.length;
-    if (!texts.length) {
-      busy = false;
-      client.postMessage({translations:request.texts.map((_,i)=>matches[i]),hits,source:'本站缓存'});
-      if (channel && !hold) timer = setTimeout(close,20000);
+  function close(){
+    unpark();
+    const port=channel;
+    channel=null;
+    hold=false;
+    port?.disconnect();
+  }
+  function idle(){
+    unpark();
+    if(!channel)return;
+    const pool=idlePools[Number(hold)];
+    pool.add(close);
+    if(pool.size>(hold?2:1))pool.values().next().value();
+    if(!hold)timer=setTimeout(close,hidden?1500:10000);
+  }
+  function finish(job,result){
+    if(current!==job)return;
+    current=null;
+    running.delete(job);
+    const i=queue.indexOf(job);
+    if(i>=0)queue.splice(i,1);
+    idle();
+    if(result)try{client.postMessage(result);}catch{close();}
+    pump();
+  }
+  client.onDisconnect.addListener(()=>{
+    close();
+    if(current)finish(current);
+  });
+  client.onMessage.addListener(request=>{
+    if(request.cancelPage){
+      if(current && !current.sent && !current.lookup)finish(current,{cancelled:true});
       return;
     }
-    pending = {request,matches,hits,keys:cache.keys};
-    if (!channel) {
-      channel = chrome.runtime.connectNative(host);
-      channel.onDisconnect.addListener(() => {
-        void chrome.runtime.lastError;
-        channel = null;
-        if (busy) client.postMessage({error:'翻译组件未连接，请检查本机注册和 Chrome 文件访问权限'});
-        busy = false;
-      });
-      channel.onMessage.addListener(response => {
-        clearTimeout(timer);
-        busy = false;
-        const {request,matches,hits,keys} = pending;
-        if (response.translations && hits + response.translations.length === request.texts.length) {
-          let j = 0;
-          response.translations = request.texts.map((_,i)=>matches[i] || response.translations[j++]);
-          response.hits = hits;
-          if (keys?.length) remember(key,keys,response.translations);
-        }
-        client.postMessage(response);
-        // 获准的云端客户端只在本次阅读中复用。无凭据或本地模式空闲后释放。
-        hold = !!response.holdSession;
-        if (!hold) timer = setTimeout(close, 20000);
-      });
+    if(typeof request.hidden==='boolean'){
+      hidden=request.hidden;
+      if(current)current.hidden=hidden;
+      else idle();
+      pump();
+      return;
     }
-    channel.postMessage({texts,lookup:!!request.lookup,context:request.context,mode:request.mode,cloudBlocked:request.cloudBlocked});
-    timer = setTimeout(() => {
+    if(current || !['local','follow','cloud'].includes(request.mode) || !Array.isArray(request.texts))return;
+    const job=current={hidden,local:request.mode!=='cloud',lookup:!!request.lookup};
+    job.fail=()=>{
+      if(current!==job)return;
       close();
-      busy = false;
-      client.postMessage({error:'翻译超时，请检查模型或网络后重试'});
-    }, 100000);
+      finish(job,{error:'翻译组件未连接，请检查本机注册和 Chrome 文件访问权限'});
+    };
+    job.run=async()=>{
+      // 到出队时再查本站缓存，以便使用上一页刚存好的译文。
+      if(request.navigation?.length)await writes;
+      const cache=request.navigation?.length ? await readCache(key,request).catch(()=>({})) : {};
+      if(current!==job)return;
+      if(job.hidden){
+        running.delete(job);
+        queue.push(job);
+        pump();
+        return;
+      }
+      const matches=cache.matches||{};
+      const texts=request.texts.filter((_,i)=>!matches[i]);
+      const hits=request.texts.length-texts.length;
+      if(!texts.length)return finish(job,{translations:request.texts.map((_,i)=>matches[i]),hits,source:'本站缓存'});
+      unpark();
+      if(!channel){
+        const port=channel=chrome.runtime.connectNative(host);
+        port.onDisconnect.addListener(()=>{
+          void chrome.runtime.lastError;
+          if(channel!==port)return;
+          unpark();
+          channel=null;
+          if(current?.sent)current.fail();
+        });
+        port.onMessage.addListener(response=>{
+          if(channel===port)current?.reply?.(response);
+        });
+      }
+      job.reply=response=>{
+        if(response.translations && hits+response.translations.length===request.texts.length){
+          let j=0;
+          response.translations=request.texts.map((_,i)=>matches[i]||response.translations[j++]);
+          response.hits=hits;
+          if(cache.keys?.length)remember(key,cache.keys,response.translations);
+        }
+        hold=!!response.holdSession;
+        finish(job,response);
+      };
+      job.sent=true;
+      timer=setTimeout(()=>{
+        close();
+        finish(job,{error:'翻译超时，请检查模型或网络后重试'});
+      },100000);
+      channel.postMessage({texts,lookup:job.lookup,context:request.context,mode:request.mode,cloudBlocked:request.cloudBlocked});
+    };
+    queue.push(job);
+    pump();
+    return job.started;
   });
 });

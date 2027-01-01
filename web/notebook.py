@@ -66,10 +66,12 @@ def status(data):
     key = clean(data['text'], 4500).casefold()
     sentence = clean(data['sentence'], 12000)
     with database() as db:
-        row = db.execute("""SELECT id, EXISTS(SELECT 1 FROM contexts WHERE note=notes.id AND sentence=?) known,
+        row = db.execute("""SELECT id, due, streak, feedback, EXISTS(SELECT 1 FROM contexts WHERE note=notes.id AND sentence=?) known,
             (SELECT meaning FROM contexts WHERE note=notes.id AND sentence=? AND meaning!='' ORDER BY id DESC LIMIT 1) meaning
             FROM notes WHERE term=?""", (sentence,sentence,key)).fetchone()
         return dict(ok=True, saved=bool(row), known=bool(row and row['known']),
+                    reviewDue=bool(row and row['feedback'] and row['streak']==0
+                                   and row['due'] and row['due']<=date.today().isoformat()),
                     meaning=(row['meaning'] or '')[:6000] if row else '')
 
 

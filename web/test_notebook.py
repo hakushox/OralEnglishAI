@@ -86,6 +86,14 @@ class NotebookTests(unittest.TestCase):
         self.assertTrue(notebook.save(self.note)['previous'])
         self.assertEqual(notebook.listing()['items'][0]['depth'],2)
 
+    def test_due_reminder(self):
+        notebook.save(self.note)
+        self.assertFalse(notebook.status(self.note)['reviewDue'])
+        for streak, due, expected in [(0,'2999-12-31',False),(0,'2001-01-01',True),(1,'2001-01-01',False)]:
+            with notebook.database() as db:
+                db.execute("UPDATE notes SET feedback='已批改', streak=?, due=?", (streak,due))
+            self.assertEqual(notebook.status(self.note)['reviewDue'],expected)
+
     def test_review(self):
         notebook.save(self.note)
         req={'id':1}

@@ -125,7 +125,7 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_selector('footer a > span')
         p.evaluate("""() => {
           window.delay = 350;
-          document.body.insertAdjacentHTML('afterbegin','<nav>'+Array.from({length:16},(_,i)=>
+          document.body.insertAdjacentHTML('afterbegin','<nav>'+Array.from({length:24},(_,i)=>
             '<a href="#">Option '+i+'</a>').join(' ')+'</nav>');
         }""")
         p.wait_for_function("sent.includes('Option 0')")
@@ -133,8 +133,8 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_timeout(500)
         self.assertEqual(p.locator('nav a > span').count(),0)
         p.evaluate("document.querySelector('nav').style.visibility='visible'")
-        p.wait_for_function("document.querySelectorAll('nav a > span').length===16")
-        self.assertEqual(p.evaluate("batches.filter(b=>b.some(t=>t.startsWith('Option '))).map(b=>b.length)"),[8,8])
+        p.wait_for_function("document.querySelectorAll('nav a > span').length===24")
+        self.assertEqual(p.evaluate("batches.filter(b=>b.some(t=>t.startsWith('Option '))).map(b=>b.length)"),[8,16])
 
     def test_pick_only(self):
         p = self.page

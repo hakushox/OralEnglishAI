@@ -103,23 +103,28 @@ function owl(k,t,small){
  const motion=matchMedia('(prefers-reduced-motion: reduce)');
  let last=performance.now(), start=last, state=0, timer;
  const opt={signal:s.events.signal,passive:true};
- function draw(){
-   clearTimeout(timer);
-   if(document.hidden || s.events.signal.aborted) return;
+ function draw(force=false){
    const now=performance.now();
    const next=s.pick ? (s.paused?3:4) : !s.paused ? 1 : !motion.matches&&now-last>50000 ? 2 : 0;
+   // 批次进度不会改变姿势，避免重复绘制。
+   if(force===false && next===state && icon.dataset.pose && !document.hidden) return;
+   clearTimeout(timer);
+   if(document.hidden || s.events.signal.aborted) return;
    icon.dataset.pose=['idle','read','sleep','inspect','study'][next];
    if(next!==state){state=next;start=now;}
    c.setTransform(.48,0,0,.48,48,46);
    c.clearRect(-100,-100,200,200);
    owl(state,motion.matches?0:((now-start)/1000)%12,true);
-   if(!motion.matches) timer=setTimeout(draw,80);
+   if(!motion.matches){
+     const delay=grip.matches(':hover') ? 80 : state===2 ? 1000 : state===0 ? 320 : 180;
+     timer=setTimeout(()=>draw(true),delay);
+   }
  }
- function awake(){last=performance.now();}
+ function awake(){last=performance.now();if(state===2)draw();}
  window.addEventListener('pointermove',awake,opt);
  window.addEventListener('keydown',awake,opt);
  window.addEventListener('scroll',awake,opt);
- grip.addEventListener('pointerenter',()=>{awake();draw();},opt);
+ grip.addEventListener('pointerenter',()=>{awake();draw(true);},opt);
  document.addEventListener('visibilitychange',draw,opt);
  motion.addEventListener('change',draw,opt);
  s.events.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});

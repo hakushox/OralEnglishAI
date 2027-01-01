@@ -103,11 +103,29 @@
     s.visible.delete(node);
     s.viewport.unobserve(node);
   }
+  // 隐藏或关闭翻译时停止监听。返回时只清掉已过期的译文，复用其余缓存。
+  function syncWatch(s) {
+    if(document.hidden || s.paused){
+      clearTimeout(s.menuTimer);
+      s.viewport?.disconnect();
+      s.observer?.disconnect();
+      s.observer=null;
+      s.visible?.clear();
+      return;
+    }
+    if(s.observer)return;
+    if(!samePage(s))return end();
+    for(const [node,item] of s.rendered){
+      if(!node.isConnected || !item.host.isConnected || !candidate(s,node) ||
+         original(node)!==item.text || !node.checkVisibility({visibilityProperty:true}))remove(s,node);
+    }
+    watch(s);
+  }
   function watch(s) {
     s.visible = new Set();
-    s.fragments = new WeakMap();
+    s.fragments ??= new WeakMap();
     s.viewport = new IntersectionObserver(entries => {
-      if (session !== s) return;
+      if (session !== s || !s.observer) return;
       for (const e of entries) {
         if (e.isIntersecting && e.target.isConnected) s.visible.add(e.target);
         else s.visible.delete(e.target);
@@ -160,7 +178,7 @@
   function menuChanged(s) {
     clearTimeout(s.menuTimer);
     s.menuTimer = setTimeout(()=>{
-      if (session !== s || !samePage(s) || s.paused) return;
+      if (session !== s || !samePage(s) || s.paused || document.hidden) return;
       for (const [node,item] of s.rendered) {
         if (node.isConnected && !node.closest(menus + ',details,[aria-expanded]') && !node.matches('a,button')) continue;
         if (!node.isConnected || !node.checkVisibility({visibilityProperty:true,opacityProperty:true}) ||
@@ -598,13 +616,11 @@
         }
         if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
           icon.animate([{transform:'translateY(0)'},{transform:'translateY(-4px)'},{transform:'translateY(0)'}],{duration:390});
-        const today=new Date().toDateString();
-        if(r.today>=10 && (await storage(s,'get','reminded')).reminded!==today && valid()){
+        if(r.today>=10 && valid() && (await send({type:'reminder'}))?.show && valid()){
           const reminder=document.createElement('div');
           reminder.style.cssText='font:14px/1.5 system-ui;color:#ffda92;margin-bottom:6px';
           reminder.textContent='今天记了 '+r.today+' 条啦，去学习中心练一轮吧！';
           preview.prepend(reminder);
-          storage(s,'set',{reminded:today});
         }
         if(valid()) hideLater();
       });
@@ -623,6 +639,16 @@
         if(r?.saved){
           save.textContent='✓ Saved';save.disabled=true;
           entry.stored=!!r.known;
+          if(!hover && r.reviewDue && !document.hidden){
+            send({type:'reminder'}).then(result=>{
+              if(!result?.show || !valid() || document.hidden)return;
+              const hint=document.createElement('div');
+              hint.style.cssText='font:12px/1.5 system-ui;color:#ffda92;margin-top:6px';
+              hint.textContent='上次没答对，今天可以再练一次。';
+              preview.append(hint);
+              action('去复习','打开学习中心复习网页笔记',openApp);
+            });
+          }
           if(r.meaning && (!entry.meaning||detailed(r.meaning))){entry.meaning=r.meaning;display();}
         }
         if(!entry.meaning) lookup();
@@ -701,7 +727,10 @@
     window.addEventListener('blur',()=>{clearTimeout(hoverTimer);clearTimeout(autoTimer);},opt);
     document.addEventListener('pointerdown',e=>{
       clearTimeout(hoverTimer);
-      if(e.target!==panel) clearTimeout(autoTimer);
+      if(e.target!==panel){
+        clearTimeout(autoTimer);
+        if(preview.classList.contains('excerpts'))s.dismiss();
+      }
     },{...opt,capture:true});
     document.addEventListener('scroll',()=>{clearTimeout(hoverTimer);pointed=null;},{...opt,capture:true});
     for(const type of ['pointerup','keyup']) document.addEventListener(type,pick,opt);
@@ -808,13 +837,17 @@
       window.speechSynthesis?.getVoices();
       const heading=document.createElement('strong');
       preview.append(heading,document.createElement('br'));
+      const close=action('×','关闭单词本',s.dismiss);
+      close.setAttribute('aria-label','关闭单词本');
+      close.style.cssText+=';float:right;margin:0;padding:3px 9px;background:#ffffff16;color:inherit;font-size:18px';
+      preview.prepend(close);
       heading.textContent='读取本机笔记…';
       for(const [key,name] of [['page','本页'],['today','今日'],['recent','最近']]){
         const b=action(name,'查看'+name+'收录的最近 30 个语境',()=>notes(key));
         if(key!==filter){b.style.background='#343731';b.style.color='#fff5da';}
       }
       const r=await send({type:'recent',filter});
-      if(!heading.isConnected)return;
+      if(!heading.isConnected||preview.hidden)return;
       if(!r?.ok){heading.textContent='未连接单词本，请检查本机组件';return;}
       heading.textContent='单词本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
       if(!r.items.length){
@@ -918,9 +951,12 @@
     if (!samePage(s)) return end();
     s.dismiss();
     s.paused = !(resume || s.paused);
-    if(!s.paused&&!s.observer)watch(s);
+    syncWatch(s);
     s.error = '';
-    // 暂停时不再提交新批次，保留本页授权和已发出的响应。
+    // 撤回尚未发给模型的正文，保留本页授权和已发出的响应。
+    if(s.paused && s.busy && !s.activeSelection && s.port?.name==='reader'){
+      try{s.port.postMessage({cancelPage:true});}catch(error){alive(s,error);}
+    }
     for (const {host,display} of s.rendered.values()) host.style.setProperty('display',s.paused?'none':display,'important');
     report(s);
     schedule();
@@ -971,7 +1007,10 @@
     }
     let size = 0;
     const ready = [], navigation = [];
-    const limit = s.limit || (s.mode === 'cloud' ? 16 : 8);
+    const cloud=s.mode==='cloud';
+    // 本地首批保持较小，先显示结果，后续短标签再合并。
+    const limit = s.limit || (cloud || s.shortReady ? 16 : 8);
+    const budget=cloud ? 3600 : 2100;
     for (const {node,text} of candidates.sort((a,b)=>a.priority-b.priority)) {
       let entry = s.fragments.get(node);
       if (!entry || entry.text !== text) {
@@ -987,8 +1026,10 @@
         continue;
       }
       for (const [i,part] of parts.entries()) {
-        if (texts.length >= limit || (texts.length >= 4 && size >= 1200)) break;
+        if (texts.length >= limit || (texts.length >= 4 && size >= budget)) break;
         if (cached[i] || texts.includes(part) || size+part.length > 4500) continue;
+        if(!cloud && texts.length>=8 && (size>640 || part.length>80))continue;
+        if(texts.length>=4 && size+part.length>budget)continue;
         if (part.length <= 80 && node.closest('nav,footer,[role=navigation],[role=menu]')) navigation.push(texts.length);
         texts.push(part);
         size += part.length;
@@ -1042,6 +1083,7 @@
       port.onMessage.addListener(r => {
         if (session !== s || s.port !== port) return;
         s.busy = false;
+        if(r.cancelled){report(s);schedule();return;}
         if (r.cloudBlocked) s.cloudBlocked = true;
         s.hits += r.hits || 0;
         if (r.hits !== s.pending.length) s.batches++;
@@ -1084,6 +1126,7 @@
           return;
         }
         s.source = r.source;
+        if(s.pending.length>=8 && s.pending.every(t=>t.length<=80))s.shortReady=true;
         s.pending.forEach((t,i) => s.cache.set(t,{value:r.translations[i],source:r.source}));
         while (s.cache.size > 500) s.cache.delete(s.cache.keys().next().value);
         schedule();
@@ -1101,18 +1144,27 @@
     const s = session = {mode,paused,backlog:[],batches:0,hits:0,cloudBlocked,url:location.href,rendered:new Map(),lookups:new Map(),cache:new Map(),events:new AbortController()};
     controls(s);
     const opt = {passive:true,signal:s.events.signal};
-    for (const type of ['resize','visibilitychange']) window.addEventListener(type,schedule,{...opt,capture:true});
+    window.addEventListener('resize',schedule,opt);
+    document.addEventListener('visibilitychange',()=>{
+      if(!alive(s))return;
+      syncWatch(s);
+      if(s.port?.name==='reader'){
+        try{s.port.postMessage({hidden:document.hidden});}catch(error){alive(s,error);}
+      }
+      schedule();
+    },opt);
     for (const type of ['pointerover','pointerout','focusin','focusout','transitionend','animationend','toggle']) {
       document.addEventListener(type,e=>{
         if (e.target.closest?.(menus + ',details,[aria-expanded],a,button') && !s.paused) menuChanged(s);
       },{...opt,capture:true});
     }
     window.addEventListener('scroll',()=>{
+      if(s.paused||document.hidden)return;
       clearTimeout(s.scrollTimer);
       s.scrollTimer = setTimeout(()=>{s.scrollTimer=null; schedule();},110);
     },{...opt,capture:true});
     window.addEventListener('pagehide',end,opt);
-    if(!paused)watch(s);
+    syncWatch(s);
     schedule();
   }
   globalThis.showReadingOwl=async()=>{
