@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<title>SpeakNatural 网页阅读</title>
+<title>SpeakNatural Immersive Translator</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;width:352px;padding:19px;background:#141615;color:#faf6e9;font:14px/1.6 system-ui}
 header,section,footer{display:flex;align-items:center;gap:9px}
 header{border-bottom:1px solid #353733;padding-bottom:14px}
-img{width:37px;height:37px}strong{font:700 21px Georgia;letter-spacing:-.8px}
-small{margin-left:auto;color:#e9bf71;font-size:12px}
+img{width:37px;height:37px}strong{font:700 21px Georgia;letter-spacing:-.8px;line-height:1.12}
+
 p{color:#babbb4;font-size:12px;min-height:38px;margin:11px 0}
 h2{font-size:12px;margin:14px 0 4px;color:#b9b8ae}section{margin-top:0;padding:4px;gap:3px;border-radius:10px;background:#242724}
 button{cursor:pointer;color:inherit;border:0;background:transparent;font:inherit;border-radius:7px;padding:8px;flex:1}
@@ -21,7 +21,7 @@ footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
 [hidden]{display:none!important}
 #info{font-size:12px;margin-top:12px;color:#d9ceaf;overflow-wrap:anywhere}
 </style>
-<header><img src="owl.png" alt=""><strong>SpeakNatural</strong><small>网页阅读</small></header>
+<header><img src="owl.png" alt=""><strong>SpeakNatural<br>Immersive Translator</strong></header>
 <label style="display:block;margin-top:12px"><input type="checkbox" id="auto" disabled> 新网页自动显示猫头鹰</label>
 <div style="font-size:12px;color:#bebeb4">首次开启需允许访问普通网站。默认不扫描正文、不开启划词或翻译。</div>
 <button hidden id="restore" data-tip="恢复本站自动显示猫头鹰">恢复本站显示</button>
@@ -42,7 +42,7 @@ footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
 <label><input type="checkbox" id="reuse">记住本站导航短译文 7 天</label>
 <div>仅保存在此设备，取消勾选清除此站缓存。</div>
 </details>
-<div style="font-size:12px;color:#bebeb4">首次点 Save 收录，之后主动查阅已收录词会自动保存新例句和来源。划词解释会将选词和原句提交给当前引擎。</div>
+<div style="font-size:12px;color:#bebeb4">首次点 Save 收录，之后主动查阅已收录词会自动保存新例句和来源。划词会发送选词和原句给当前引擎。允许云端且已启用 Groq 时，单词本句子朗读会发送该句给 Groq。</div>
 <div id="info" role="status"></div>
 <script src="popup.js"></script>
 </html>

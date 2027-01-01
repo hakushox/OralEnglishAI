@@ -79,7 +79,7 @@ def recent(data):
     where, args = {'page': ('WHERE site=?',(url,)), 'today': ('WHERE day=?',(day,)),
                    'recent': ('',())}[data['filter']]
     with database() as db:
-        rows = db.execute("""SELECT title,meaning,
+        rows = db.execute("""SELECT title,meaning,kind,site,page,
             sentence,day FROM contexts JOIN notes ON notes.id=note
             """ + where + ' ORDER BY contexts.id DESC LIMIT 30', args)
         return dict(ok=True,items=[dict(r) for r in rows],

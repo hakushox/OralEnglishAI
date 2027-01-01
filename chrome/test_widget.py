@@ -1,4 +1,4 @@
-"""验证摘录本、自动浮窗和本地随手记，仅使用隔离浏览器和模拟存储。"""
+"""验证单词本、自动浮窗和本地随手记，仅使用隔离浏览器和模拟存储。"""
 from pathlib import Path
 import unittest
 
@@ -57,7 +57,7 @@ class WidgetTests(unittest.TestCase):
         p.wait_for_selector('footer a > span')
         p.evaluate("""()=>{
           window.store={'memo:old':{id:'memo:old',time:Date.now()-9*86400000,body:'往日记录',url:'https://example.org',title:'旅行'}};
-          chrome.storage.local={get:async()=>({...store}),set:async o=>Object.assign(store,o),remove:async k=>delete store[k]};
+          chrome.storage.local={get:async()=>({...store}),set:async o=>Object.assign(store,o),remove:async k=>[k].flat().forEach(key=>delete store[key])};
         }""")
         self.tool('随手记')
         p.wait_for_function("toolbox.activeElement?.tagName==='TEXTAREA'")
@@ -81,6 +81,11 @@ class WidgetTests(unittest.TestCase):
         data=export.value.path().read_text(encoding='utf-8-sig')
         self.assertIn('往日记录',data)
         self.assertIn('Arduino 临时记录',data)
+        p.evaluate("store.dock={right:true}")
+        self.tool('清空')
+        p.wait_for_function("Object.keys(store).length===1 && store.dock.right")
+        self.tool('撤销')
+        p.wait_for_function("Object.keys(store).length===3 && store['memo:old']")
 
     def test_excerpt_speech(self):
         p=self.page
@@ -92,7 +97,7 @@ class WidgetTests(unittest.TestCase):
           speechSynthesis.getVoices=()=>[{localService:true,lang:'en-US'}];
           speechSynthesis.speak=s=>{spoken.push(s.text);s.onend();};
         }""")
-        self.tool('摘录本')
+        self.tool('单词本')
         p.wait_for_function("toolbox.querySelector('details')")
         self.assertIn('阐述',p.evaluate("toolbox.querySelector('summary').innerText"))
         self.tool('朗读')

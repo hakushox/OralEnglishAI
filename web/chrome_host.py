@@ -65,9 +65,71 @@ def open_learning(desktop=False):
     return {'error':'未能启动，请从本机打开 SpeakNatural。'}
 
 
+def speak_sentence(request, session=None):
+    """按答疑策略复核云端授权。缓存只存生成的音频，文件名不含原文。"""
+    import base64
+    import hashlib
+    import tempfile
+    from web import credentials, runtime
+    from web.cloud_service import CloudSession
+
+    fallback = {'device': True}
+    text = request.get('text')
+    if (request.get('mode') not in ('follow', 'cloud') or not isinstance(text, str)
+            or not text.strip() or len(text) > 200):
+        return fallback
+    devices, target, state = policy()
+    if (False not in devices or not state['cloud'] or
+            target.split('/')[0] not in ('', 'groq') or not credentials.revision('groq')):
+        return fallback
+    session = session or CloudSession()
+    if session.denied:
+        return dict(fallback, cloudBlocked=True)
+    model, voice = 'canopylabs/orpheus-v1-english', 'troy'
+    folder = runtime.SAVE_DIR / 'reading-audio'
+    path = folder / (hashlib.sha256((model + voice + text).encode()).hexdigest() + '.wav')
+
+    def valid(audio):
+        return 44 < len(audio) <= 3000000 and audio[:4] == b'RIFF' and audio[8:12] == b'WAVE'
+
+    try:
+        if path.is_file() and path.stat().st_size <= 3000000:
+            audio = path.read_bytes()
+            if valid(audio):
+                return {'audio': base64.b64encode(audio).decode(), 'cached': True}
+    except OSError:
+        pass
+    try:
+        group = next(session.groups('groq'), [])
+        if not group:
+            return dict(fallback, cloudBlocked=session.denied)
+        client = group[0]['client'].with_options(timeout=18, max_retries=0)
+        audio = client.audio.speech.create(model=model, voice=voice, input=text, response_format='wav').content
+        if not valid(audio):
+            return fallback
+    except Exception:
+        return fallback
+    try:
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+            tmp.write(audio)
+        Path(tmp.name).replace(path)
+        # 限制本地缓存为最近生成的 64 条，最多约 48 MB。
+        size = 0
+        for i, item in enumerate(sorted(folder.glob('*.wav'), key=lambda f: -f.stat().st_mtime)):
+            size += item.stat().st_size
+            if i >= 64 or size > 48000000:
+                item.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return {'audio': base64.b64encode(audio).decode(), 'cached': False}
+
+
 def translate(request, session=None):
     if not isinstance(request, dict):
         raise ValueError
+    if request.get('type') == 'speech':
+        return speak_sentence(request, session)
     if request == {'type': 'ping'}:
         return {'ready': True}
     if request == {'type': 'status'}:
@@ -167,6 +229,11 @@ def serve(reader, writer):
                 result['holdSession'] = True
         except Exception:
             result = {'error': '无法完成翻译，请检查 SpeakNatural 的模型设置或切换到仅本地'}
+        # Chrome 限制单条本机回复大小，按完整的 Base64 四字符组分帧。
+        while len(result.get('audio', '')) > 720000:
+            chunk, result['audio'] = result['audio'][:720000], result['audio'][720000:]
+            part = json.dumps({'chunk': chunk}).encode()
+            writer.write(struct.pack('=I', len(part)) + part)
         body = json.dumps(result, ensure_ascii=False).encode('utf-8')
         writer.write(struct.pack('=I', len(body)) + body)
         writer.flush()

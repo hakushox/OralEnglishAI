@@ -17,7 +17,7 @@
     end();
     const tip=element();
     tip.style.cssText+='position:fixed!important;right:12px!important;bottom:18px!important;z-index:2147483647!important;background:#191d1b!important;color:#ffda92!important;padding:12px!important;border-radius:14px!important;font:14px system-ui!important';
-    tip.textContent='网页阅读已更新，请刷新此页后重新打开扩展。';
+    tip.textContent='扩展已更新，请刷新此页后重新打开扩展。';
     document.body?.append(tip);
     setTimeout(()=>tip.remove(),6000);
     return false;
@@ -422,7 +422,7 @@
         });
         if(!!s.hover!==value){b.style.color='#eee';b.style.background='#393b35';}
       }
-      preview.append('\n选择一种方式即可开启。指向划词可能将所指内容和原句提交给当前模型。');
+      preview.append('\n按住 Shift + 鼠标指向取词');
     }
     const arrow=button('选择选中划词或指向划词','⌄',options);
     const pair=document.createElement('div');
@@ -705,24 +705,65 @@
     },{...opt,capture:true});
     document.addEventListener('scroll',()=>{clearTimeout(hoverTimer);pointed=null;},{...opt,capture:true});
     for(const type of ['pointerup','keyup']) document.addEventListener(type,pick,opt);
-    function speaker(text,compact=true){
-      const b=action('朗读','用设备英语语音朗读',async btn=>{
+    let audioContext,playing;
+    s.events.signal.addEventListener('abort',()=>audioContext?.close().catch(()=>{}),{once:true});
+    function speaker(text,compact=true,sentence=false){
+      const cloud=sentence&&s.mode!=='local'&&text.length<=200;
+      const b=action('朗读',cloud?'允许云端且启用 Groq 时用 Orpheus 朗读此句，否则使用设备语音':'用设备英语语音朗读',async btn=>{
+        if(playing){
+          const old=playing;
+          playing=null;
+          old.stop?.();
+          old.btn.textContent='朗读';
+          if(old.btn===btn)return;
+        }
+        const job=playing={btn};
+        const finish=label=>{
+          if(playing!==job)return;
+          playing=null;
+          btn.textContent=label;
+        };
+        if(cloud&&!s.cloudBlocked){
+          btn.textContent='合成中';
+          try{
+            audioContext??=new AudioContext();
+            await audioContext.resume();
+            const r=await send({type:'speech',text,mode:s.mode});
+            if(r?.cloudBlocked)s.cloudBlocked=true;
+            if(playing!==job||!btn.isConnected)return finish('朗读');
+            if(r?.audio){
+              const source=audioContext.createBufferSource();
+              source.buffer=await audioContext.decodeAudioData(Uint8Array.from(atob(r.audio),c=>c.charCodeAt(0)).buffer);
+              if(playing!==job||!btn.isConnected)return finish('朗读');
+              source.connect(audioContext.destination);
+              source.onended=()=>finish('朗读');
+              job.stop=()=>source.stop();
+              btn.textContent='停止';
+              btn.title=r.cached?'Groq · 本机缓存':'Groq · Orpheus';
+              source.start();
+              return;
+            }
+          }catch{}
+        }
+        if(playing!==job||!btn.isConnected)return finish('朗读');
+        btn.title='设备英语语音';
         const synth=window.speechSynthesis;
         try{
           if(!synth)throw Error();
           const local=()=>synth.getVoices().find(v=>v.localService&&/^en(?:[-_]|$)/i.test(v.lang));
           if(!local())await new Promise(resolve=>setTimeout(resolve,350));
-          if(!btn.isConnected)return;
+          if(playing!==job||!btn.isConnected)return finish('朗读');
           const voice=local();
-          if(!voice){btn.textContent='暂无英语语音';return;}
+          if(!voice)return finish('暂无英语语音');
           const speech=new SpeechSynthesisUtterance(text);
           speech.voice=voice;
           speech.lang=voice.lang;
-          speech.onerror=()=>{btn.textContent='重试朗读';};
-          speech.onend=()=>{btn.textContent='朗读';};
+          speech.onerror=()=>finish('重试朗读');
+          speech.onend=()=>finish('朗读');
+          job.stop=()=>synth.cancel();
           btn.textContent='朗读中';
           synth.speak(speech);
-        }catch(error){if(alive(s,error))btn.textContent='朗读失败';}
+        }catch(error){if(alive(s,error))finish('朗读失败');}
       });
       if(compact)b.style.cssText='float:right;font:12px system-ui;border:0;border-radius:12px;background:#343932;color:#ffe1a3;padding:4px 9px;cursor:pointer';
       return b;
@@ -749,14 +790,14 @@
         const split=body.search(/[\u3400-\u9fff]/);
         if(name!=='用法'&&split!==0){
           const en=(split<0?body:body.slice(0,split)).replace(/[（(—–\s]+$/,'');
-          if(name==='例句'&&en)label.append(speaker(en));
+          if(name==='例句'&&en)label.append(speaker(en,true,true));
           part(gloss,'div',en,'color:#fff6de');
           if(split>0)part(gloss,'div',body.slice(split).replace(/[）)]$/,''),'color:#b7bfb9;font-size:13px');
         }else part(gloss,'div',body,'color:#d3d9d3');
       }
       if(row.sentence&&row.sentence!==row.title){
         const label=part(gloss,'div','原文',caption+';border-top:1px solid #ffffff20;padding-top:8px');
-        label.append(speaker(row.sentence));
+        label.append(speaker(row.sentence,true,true));
         part(gloss,'div',row.sentence,'color:#b7bfb9;font-size:13px');
       }
     }
@@ -773,15 +814,15 @@
       }
       const r=await send({type:'recent',filter});
       if(!heading.isConnected)return;
-      if(!r?.ok){heading.textContent='未连接摘录本，请检查本机组件';return;}
-      heading.textContent='摘录本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
+      if(!r?.ok){heading.textContent='未连接单词本，请检查本机组件';return;}
+      heading.textContent='单词本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
       if(!r.items.length){
         preview.append(filter==='page'?'\n暂无收录。可查看「今日」或「最近」。':'\n暂无收录');
       }
       for(const row of r.items){
         const item=document.createElement('details'),summary=document.createElement('summary');
         item.style.cssText='padding:9px 0;border-bottom:1px solid #ffffff28;cursor:pointer';
-        const read=speaker(row.title);
+        const read=speaker(row.title,true,row.kind==='句型'||/[.!?]$/.test(row.title));
         summary.style.cssText='list-style:none;cursor:pointer;padding-right:60px';
         const date=document.createElement('small');
         date.style.cssText='font:10px system-ui;color:#a1a499;display:block;margin-top:6px';
@@ -823,9 +864,9 @@
         wrap.append(read,item);
       }
       action('学习中心 ↗','打开 SpeakNatural 复习网页笔记',openApp);
-      action('关闭','收起摘录本',s.dismiss);
+      action('关闭','收起单词本',s.dismiss);
     }
-    button('查看本页、今日或最近收藏','摘录本',()=>notes());
+    button('查看本页、今日或最近收藏','单词本',()=>notes());
     button('本机自动保存，随时查找或导出','随手记',()=>{
       s.dismiss();showCard();
       preview.classList.add('writing');

@@ -203,7 +203,7 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_function("notes.some(n=>n.text==='Apply' && n.sentence==='Apply now')")
         p.keyboard.up('Shift')
         self.assertFalse(p.evaluate("notes.some(n=>n.type!=='saved')"))
-        self.tool('笔记本')
+        self.tool('单词本')
         p.wait_for_function("toolbox.textContent.includes('暂无收录')")
         self.tool('今日')
         self.assertEqual(p.evaluate('notes.at(-1).filter'),'today')
@@ -271,12 +271,12 @@ class ReaderPageTests(unittest.TestCase):
         p=self.page
         p.wait_for_selector('footer a > span')
         p.evaluate("window.oldNotes=[{title:'hold on',meaning:'稍等',sentence:'Please hold on.',day:'2026-12-31'}]")
-        self.tool('笔记本')
+        self.tool('单词本')
         p.wait_for_function("!!toolbox.querySelector('details')")
         p.evaluate("toolbox.querySelector('details').open=true")
         self.tool('补充解释')
         p.wait_for_function("notes.some(n=>n.type==='enrich' && n.sentence==='Please hold on.')")
-        self.assertIn('用法 · 口语',p.evaluate("toolbox.querySelector('details').innerText"))
+        self.assertIn('口语',p.evaluate("toolbox.querySelector('details').innerText"))
         self.assertEqual(p.evaluate("getComputedStyle(toolbox.querySelector('details small')).fontSize"),'10px')
 
     def test_slow_lookup(self):

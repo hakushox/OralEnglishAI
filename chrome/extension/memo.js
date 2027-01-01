@@ -53,6 +53,27 @@ globalThis.mountQuickMemo=async function(root,close){
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   });
+  button(head,'清空','清空全部随手记，包括置顶和历史，10 秒内可撤销',async b=>{
+    if(editor.disabled)return;
+    b.disabled=editor.disabled=true;
+    list.inert=true;
+    try{
+      const snapshot=await readAll();
+      if(!snapshot.length){status.textContent='暂无随手记';return;}
+      await storage.remove(snapshot.map(n=>n.id));
+      all=[];
+      search.value='';
+      edit(null);
+      status.textContent='已清空 '+snapshot.length+' 条 · 10 秒内可撤销';
+      offerUndo(async()=>{
+        await storage.set(Object.fromEntries(snapshot.map(n=>[n.id,n])));
+        all=await readAll();
+        render();
+        status.textContent='已恢复';
+      },10000);
+    }catch{status.textContent='清空失败，请重试';}
+    finally{list.inert=false;b.disabled=editor.disabled=false;}
+  });
   button(head,'×','关闭随手记',close);
   const search=el(shell,'input','');
   search.hidden=true;
@@ -67,6 +88,20 @@ globalThis.mountQuickMemo=async function(root,close){
   const status=el(bar,'small','读取中…');
   const undo=button(bar,'撤销','恢复刚删除的一条记录',()=>{});
   undo.hidden=true;
+  let expiry;
+  function offerUndo(fn,ms){
+    clearTimeout(expiry);
+    undo.hidden=false;
+    undo.title=undo.dataset.tip=ms?'恢复刚清空的全部随手记':'恢复刚删除的一条记录';
+    const hide=()=>{undo.hidden=true;undo.onclick=null;};
+    if(ms)expiry=setTimeout(hide,ms);
+    undo.onclick=async e=>{
+      if(!e.isTrusted)return;
+      undo.disabled=true;
+      try{await fn();hide();}catch{status.textContent='恢复失败，请重试';}
+      finally{undo.disabled=false;}
+    };
+  }
   button(bar,'＋ 新记','另写一条，当前内容已自动保存',()=>edit(null));
   const list=el(shell,'div','');
   function edit(note){
@@ -137,18 +172,20 @@ globalThis.mountQuickMemo=async function(root,close){
       button(tools,'删除','移除该条，可在关闭前撤销',()=>{
         if(current?.id===n.id)edit(null);
         change(n,true);
-        undo.hidden=false;
-        undo.onclick=e=>{if(e.isTrusted){change(n);undo.hidden=true;}};
+        offerUndo(()=>change(n));
       });
     }
     if(q&&!rows.length)el(list,'small','未找到记录');
   }
-  editor.disabled=true;
-  try{
+  async function readAll(){
     const keys=storage.getKeys?(await storage.getKeys()).filter(k=>k.startsWith(prefix)):null;
     const data=await storage.get(keys);
+    return Object.entries(data).filter(([key,n])=>key.startsWith(prefix)&&n?.id===key&&typeof n.body==='string').map(([,n])=>n);
+  }
+  editor.disabled=true;
+  try{
+    all=await readAll();
     if(!shell.isConnected)return;
-    all=Object.entries(data).filter(([key,n])=>key.startsWith(prefix)&&n?.id===key&&typeof n.body==='string').map(([,n])=>n);
     editor.disabled=false;
     edit(null);
     editor.oninput=()=>{

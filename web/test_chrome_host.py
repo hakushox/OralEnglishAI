@@ -40,6 +40,39 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(list(session.groups('groq')), [])
             vault.return_value.get_password.assert_called_once()
 
+    def test_sentence_speech(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from web import runtime
+        from web.cloud_service import CloudSession
+        request = dict(type='speech', text='Try this sentence.', mode='follow')
+        client = Mock()
+        create = client.with_options.return_value.audio.speech.create
+        create.return_value.content = b'RIFF0000WAVE' + bytes(600000)
+        resolve = Mock(return_value=([{'client':client}], {}))
+        session = CloudSession(resolve)
+        with tempfile.TemporaryDirectory() as folder, patch.object(runtime,'SAVE_DIR',Path(folder)), \
+                patch.object(routing,'plan',return_value=((True,),'')) as plan:
+            self.assertTrue(chrome_host.translate(request,session)['device'])
+            plan.return_value=((False, True),'')
+            self.assertTrue(chrome_host.translate(dict(request,mode='local'),session)['device'])
+            resolve.assert_not_called()
+            self.assertFalse(chrome_host.translate(request,session)['cached'])
+            self.assertTrue(chrome_host.translate(request,session)['cached'])
+            create.assert_called_once()
+            raw=json.dumps(request).encode()
+            out=io.BytesIO()
+            chrome_host.serve(io.BytesIO(struct.pack('=I',len(raw))+raw),out)
+            out.seek(0)
+            def frame():
+                size,=struct.unpack('=I',out.read(4))
+                self.assertLess(size,1048576)
+                return json.loads(out.read(size))
+            self.assertGreater(len(frame()['chunk']+frame()['audio']),720000)
+            create.side_effect=RuntimeError()
+            self.assertTrue(chrome_host.translate(dict(request,text='Another sentence.'),session)['device'])
+
     def test_message(self):
         payload = b'{"type":"ping"}'
         packet = struct.pack('=I', len(payload)) + payload

@@ -38,9 +38,27 @@ function noteRequest(data,reply) {
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if (m.note && s.id===chrome.runtime.id && s.tab && s.frameId===0 && /^https?:/.test(s.url) &&
-      ['saved','save','enrich','append','recent','open','desktop'].includes(m.note.type)) {
+      ['saved','save','enrich','append','recent','open','desktop','speech'].includes(m.note.type)) {
     const data={...m.note,url:s.url.split(/[?#]/)[0]};
-    if (data.type==='open'||data.type==='desktop') {
+    if(data.type==='speech'){
+      // 与笔记读取分开，长音频分帧传输。
+      const port=chrome.runtime.connectNative(host);
+      let audio='',done=false;
+      const finish=result=>{
+        if(done)return;
+        done=true;
+        clearTimeout(timer);
+        reply(result);
+        port.disconnect();
+      };
+      const timer=setTimeout(()=>finish({}),24000);
+      port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish({});});
+      port.onMessage.addListener(r=>{
+        if(r.chunk){audio+=r.chunk;return;}
+        finish({...r,audio:audio+(r.audio||'')});
+      });
+      port.postMessage({type:'speech',text:data.text,mode:data.mode});
+    }else if (data.type==='open'||data.type==='desktop') {
       chrome.runtime.sendNativeMessage(host,{type:data.type}).then(async r=>{
         if (Number.isInteger(r.port) && r.port>0 && r.port<65536)
           await chrome.tabs.create({url:'http://127.0.0.1:'+r.port+(data.type==='open'?'/#learning':'/')});
