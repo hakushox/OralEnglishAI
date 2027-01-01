@@ -56,6 +56,20 @@ def alert(message):
         box.runModal()
 
 
+def confirm_switch():
+    message = '浏览器版正在运行。退出浏览器版并打开 App？请先保存未提交的内容，浏览器中的练习将断开。'
+    if sys.platform == 'win32':
+        import ctypes
+        return ctypes.windll.user32.MessageBoxW(None, message, 'SpeakNatural', 0x124) == 6
+    from AppKit import NSAlert
+    box = NSAlert.alloc().init()
+    box.setMessageText_('切换至 SpeakNatural App')
+    box.setInformativeText_(message)
+    box.addButtonWithTitle_('取消')
+    box.addButtonWithTitle_('切换到 App')
+    return box.runModal() == 1001
+
+
 def check_engine():
     """不允许 Windows 静默回落到不支持本应用的旧版 IE。"""
     if sys.platform != 'win32':
@@ -99,7 +113,9 @@ def serve(server, url):
                 raise RuntimeError('本机服务未能启动，请检查端口。') from (failed[0] if failed else None)
             time.sleep(0.05)
 
-        window = webview.create_window('SpeakNatural', url + '/', width=1240, height=820,
+        entry = '/#learning' if runtime.learning else '/'
+        runtime.learning = False
+        window = webview.create_window('SpeakNatural', url + entry, width=1240, height=820,
                                        min_size=(740, 540), background_color='#16161a')
 
         def stop():
@@ -114,6 +130,9 @@ def serve(server, url):
                     wake.clear()
                     window.restore()
                     window.show()
+                    if runtime.learning:
+                        runtime.learning = False
+                        window.evaluate_js("document.querySelector('[data-view=archive]')?.click()")
             if not window.events.closed.is_set():
                 window.destroy()
 

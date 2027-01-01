@@ -77,6 +77,67 @@ class ReleaseTests(unittest.TestCase):
             with runtime.single_instance(8790, lambda port: port) as fresh:
                 self.assertEqual(8790, fresh)
 
+    def test_browser_switch_confirmation(self):
+        from web import desktop
+        with patch.object(runtime,'desktop_mode',True), patch.object(runtime,'probe',return_value=None):
+            browser = runtime.single_instance(8790,lambda port:port)
+            browser.__enter__()
+            self.addCleanup(browser.__exit__,None,None,None)
+            service=dict(runtime.info(),desktop=False)
+            with patch.object(runtime,'probe',return_value=service), patch.object(desktop,'confirm_switch',return_value=False), \
+                    patch.object(runtime.httpx,'Client') as request:
+                with runtime.single_instance(8790,lambda port:port) as second:
+                    self.assertIsNone(second)
+                request.assert_not_called()
+
+    def test_switch_rechecks_and_relocks(self):
+        from web import desktop
+        with patch.object(runtime,'desktop_mode',True), patch.object(runtime,'probe',return_value=None) as probe:
+            browser=runtime.single_instance(8790,lambda port:port)
+            browser.__enter__()
+            service=dict(runtime.info(),desktop=False)
+            probe.side_effect=[service,service,None]
+            with patch.object(desktop,'confirm_switch',return_value=True), patch.object(runtime.httpx,'Client') as client:
+                def exit_old(url,headers):
+                    self.assertEqual(url,'http://127.0.0.1:8790/api/exit')
+                    browser.__exit__(None,None,None)
+                    return Mock(json=lambda:{'ok':True})
+                client.return_value.__enter__.return_value.post.side_effect=exit_old
+                with runtime.single_instance(8790,lambda port:port) as second:
+                    self.assertEqual(second,8790)
+
+    def test_reader_connection(self):
+        from web import reader_bridge,chrome_host
+        self.assertEqual(self.client.post('/api/reader/connect').status_code,403)
+        with patch.object(runtime,'desktop_mode',True), patch.object(reader_bridge,'connect',return_value=True):
+            self.assertTrue(self.client.post('/api/reader/connect',headers=self.headers).json()['ok'])
+        with patch('web.bundle.installed',return_value=True), patch.object(reader_bridge,'launch') as launch:
+            self.assertEqual(chrome_host.translate({'type':'open'}),{'ok':True})
+            launch.assert_called_once_with(learning=True)
+        self.assertEqual(reader_bridge.native_main(['chrome-extension://wrong/']),1)
+        with patch.object(runtime,'activate') as wake,patch.object(runtime,'learning',False):
+            self.client.post('/api/activate?learning=true',headers=self.headers)
+            wake.assert_called_once()
+            self.assertTrue(runtime.learning)
+
+    def test_reader_registration_isolated(self):
+        from web import reader_bridge,chrome_host,bundle
+        import json
+        exe=self.folder/'SpeakNatural'
+        exe.touch()
+        with patch('web.reader_bridge.sys.platform','darwin'), patch('web.reader_bridge.sys.executable',str(exe)), \
+                patch.object(Path,'home',return_value=self.folder), patch.object(bundle,'installed',return_value=True), \
+                patch('web.reader_bridge.subprocess.Popen'):
+            self.assertFalse(reader_bridge.connect(refresh=True))
+            self.assertTrue(reader_bridge.connect())
+            config=next(self.folder.rglob(chrome_host.HOST+'.json'))
+            self.assertEqual(json.loads(config.read_text())['allowed_origins'],[chrome_host.ORIGIN])
+            self.assertTrue((self.folder/'ChromeExtension'/'reader.js').is_file())
+            self.assertTrue(reader_bridge.connect(refresh=True))
+            config.write_text('{}')
+            self.assertFalse(reader_bridge.connect(refresh=True))
+            self.assertEqual(config.read_text(),'{}')
+
     def test_desktop_activation(self):
         with patch.object(runtime, 'activate') as activate:
             self.assertEqual(403, self.client.post('/api/activate').status_code)

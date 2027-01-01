@@ -6,7 +6,8 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
-from web.chrome_host import HOST, ORIGIN
+from web.chrome_host import HOST
+from web.reader_bridge import manifest as host_manifest
 
 if sys.platform != 'darwin':
     raise SystemExit('本地试用版目前只支持 macOS 注册。')
@@ -19,7 +20,6 @@ if not Path(command[0]).is_file():
     raise SystemExit('请先安装项目虚拟环境。')
 launcher.write_text('#!/bin/sh\nexec ' + shlex.join(command) + ' "$@"\n', encoding='utf-8')
 launcher.chmod(0o700)
-config = dict(name=HOST, description='SpeakNatural 双语阅读', type='stdio',
-              path=str(launcher), allowed_origins=[ORIGIN])
+config = host_manifest(launcher)
 manifest.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
 print('已注册本机翻译组件。扩展目录', root / 'chrome/extension')

@@ -19,11 +19,24 @@ def information():
 
 
 @router.post('/api/activate', dependencies=[Depends(runtime.require_local)])
-def activate_window():
+def activate_window(learning: bool = False):
     if runtime.activate:
+        if learning:
+            runtime.learning = True
         runtime.activate()
         return {'ok': True}
     return {'ok': False}
+
+
+@router.post('/api/reader/connect', dependencies=[Depends(runtime.require_local)])
+def connect_reader():
+    from web.reader_bridge import connect
+    try:
+        if runtime.desktop_mode and connect():
+            return {'ok': True}
+    except (OSError, ValueError):
+        pass
+    return {'ok': False, 'msg': '未能连接，请检查应用安装位置及文件权限。'}
 
 
 @router.post('/api/exit', dependencies=[Depends(runtime.require_local)])

@@ -31,7 +31,11 @@ def open_learning(desktop=False):
     import os
     import subprocess
     import time
-    from web import runtime
+    from web import runtime, bundle
+    if bundle.installed():
+        from web.reader_bridge import launch
+        launch(learning=not desktop)
+        return {'ok':True}
     preferred = int(os.environ.get('SPEAKNATURAL_PORT') or 8765)
     marker = runtime.SAVE_DIR / f'web-{preferred}.port'
 

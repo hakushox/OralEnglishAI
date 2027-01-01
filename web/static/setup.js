@@ -192,6 +192,11 @@ $('#update-install').onclick = async () => {
   $('#update-check').disabled = $('#update-install').disabled = false;
 };
 
+$('#reader-connect').onclick = async () => {
+  if (!confirm('将 Chrome 扩展连接到当前安装版？已有的源码版连接会被替换。')) return;
+  const r=await localAction('reader/connect');
+  toast(r.ok?'已连接，请加载扩展或重新加载并刷新网页。':r.msg);
+};
 $('#system-stop').onclick = async () => {
   if (!confirm(runtimeInfo?.desktop ? '退出 SpeakNatural？未保存的内容会丢失。' : '退出本机服务？请先保存所有页面的工作。')) return;
   const r = await localAction('exit');
@@ -206,6 +211,7 @@ async function inspectRuntime() {
     const now = await (await fetch('/api/runtime', {cache:'no-store'})).json();
     if (!runtimeInfo) {
       runtimeInfo = now;
+      $('#reader-settings').hidden=!(now.installed && now.desktop);
       const label = $('#version-label');
       label.textContent = $('#system-version').textContent = 'SpeakNatural ' + now.version + (now.installed ? '' : ' · 源码版');
       label.dataset.tip = '启动时间 ' + now.started + '\n端口 ' + location.port;

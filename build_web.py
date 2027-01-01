@@ -50,6 +50,10 @@ EXCLUDE = ['jedi', 'IPython', 'parso']
 
 
 def build():
+    # 隐式导入缺失只会触发打包警告，必须在构建前验证窗口运行时。
+    import importlib.util
+    if not importlib.util.find_spec('webview'):
+        sys.exit('缺少 pywebview，请先安装 requirements-web.txt 中的发行依赖')
     cmd = [
         sys.executable, '-m', 'PyInstaller',
         '--clean', '--noconfirm',
@@ -59,6 +63,7 @@ def build():
         '--collect-data', 'webview',
         '--icon', ICON,
         '--add-data', f'web/static{SEP}web/static',
+        '--add-data', f'chrome/extension{SEP}chrome/extension',
         'run_web.py',
     ]
     for pkg in COLLECT:
@@ -165,6 +170,9 @@ def windows_installer():
                         '--only-binary', ':all:', '-r', str(ROOT / 'requirements-web.txt')], check=True)
         for file in ('run_web.py', 'ollama_setup.py', 'review.py', 'save_path.py', 'images/icon.ico'):
             shutil.copy2(ROOT / file, out)
+        shutil.copytree(ROOT / 'chrome' / 'extension', out / 'chrome' / 'extension')
+        shutil.copy2(out / 'python.exe', out / 'SpeakNaturalHost.exe')
+        shutil.copy2(ROOT / '.github' / 'reader-site.py', out / 'sitecustomize.py')
         shutil.copytree(ROOT / 'web', out / 'web',
                         ignore=shutil.ignore_patterns('__pycache__', 'test_*.py', 'mac_menu.py', '*.pyc', '.DS_Store'))
         keys = ('GROQ_API_KEY', 'CEREBRAS_API_KEY', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_ACCOUNT_ID')

@@ -22,6 +22,7 @@ STARTED = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
 INSTANCE = secrets.token_hex(12)
 shutdown = None
 desktop_mode = False
+learning = False
 activate = None
 
 
@@ -106,13 +107,34 @@ def single_instance(preferred, pick_port):
                     if service.get('desktop'):
                         with httpx.Client(timeout=3, trust_env=False) as client:
                             base = f'http://127.0.0.1:{port}'
-                            response = client.post(base + '/api/activate', headers={
+                            response = client.post(base + ('/api/activate?learning=true' if learning else '/api/activate'), headers={
                                 'Origin': base, 'X-SpeakNatural': service['instance']})
                             response.raise_for_status()
                         if service.get('version') != VERSION:
                             raise RuntimeError('请关闭旧版学习窗口，再打开新版。')
                     elif desktop_mode:
-                        raise RuntimeError('已有浏览器版在运行，请先在其设置中退出，再打开桌面版。')
+                        from web.desktop import confirm_switch
+                        if confirm_switch():
+                            # 确认后再次核对实例，只向刚确认的服务发送退出指令。
+                            if not service.get('instance') or (probe(port) or {}).get('instance') != service['instance']:
+                                raise RuntimeError('浏览器版已变化，请重新打开应用。')
+                            base = f'http://127.0.0.1:{port}'
+                            with httpx.Client(timeout=3,trust_env=False) as client:
+                                response = client.post(base + '/api/exit',headers={
+                                    'Origin':base, 'X-SpeakNatural':service['instance']})
+                                response.raise_for_status()
+                                if not response.json().get('ok'):
+                                    raise RuntimeError('浏览器版无法退出，请在原窗口退出程序。')
+                            for _ in range(120):
+                                try:
+                                    lock.execute('BEGIN IMMEDIATE')
+                                except sqlite3.OperationalError:
+                                    time.sleep(.1)
+                                    continue
+                                break
+                            else:
+                                raise RuntimeError('浏览器版仍在退出，请稍后再打开。')
+                            break
                     elif service.get('revision') != LOADED or service.get('changed'):
                         print('检测到不同版本，请在已打开的 SpeakNatural 中退出服务，再重新启动。')
                         open_page(f'http://127.0.0.1:{port}/?restart=1')
@@ -122,7 +144,8 @@ def single_instance(preferred, pick_port):
                     yield None
                     return
                 time.sleep(0.25)
-            raise RuntimeError('已有实例正在启动或暂时未响应，请查看原来的应用窗口。')
+            else:
+                raise RuntimeError('已有实例正在启动或暂时未响应，请查看原来的应用窗口。')
         if probe(preferred):
             raise RuntimeError('旧版 SpeakNatural 正在运行，请先在原终端按 Ctrl+C 退出，再启动新版。')
         port = pick_port(preferred)

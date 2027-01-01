@@ -63,9 +63,16 @@ def main():
 
     from web import runtime
     runtime.desktop_mode = DESKTOP
+    runtime.learning = DESKTOP and '--learning' in sys.argv
     with runtime.single_instance(PORT, pick_port) as port:
         if port is None:
             return
+        if DESKTOP:
+            from web.reader_bridge import connect
+            try:
+                connect(refresh=True)
+            except (OSError, ValueError):
+                print('扩展连接未刷新，可在设置中重新连接。')
         url = f'http://{HOST}:{port}'
         print(f'SpeakNatural {runtime.VERSION} 已启动 → {url}  (Ctrl+C 退出)')
         if not DESKTOP:
@@ -89,6 +96,9 @@ def main():
 if __name__ == '__main__':
     # 打包后的可执行文件如果 fork 子进程，没有这行会反复重启整个程序
     multiprocessing.freeze_support()
+    if sys.argv[1:2] and sys.argv[1].startswith('chrome-extension://'):
+        from web.reader_bridge import native_main
+        sys.exit(native_main(sys.argv[1:]))
     try:
         if DESKTOP:
             from web import desktop

@@ -1,5 +1,5 @@
 // 直接启动打包产物，Windows ARM64 复用同一份 x64 包。
-const {spawn} = require('node:child_process');
+const {spawn,spawnSync} = require('node:child_process');
 const {resolve} = require('node:path');
 const {setTimeout: sleep} = require('node:timers/promises');
 
@@ -7,6 +7,17 @@ async function check() {
   const win = process.platform === 'win32';
   const executable = win ? resolve(process.env.SN_INSTALL_DIR, 'pythonw.exe') : resolve('dist/SpeakNatural.app/Contents/MacOS/SpeakNatural');
   const args = win ? ['-B', resolve(process.env.SN_INSTALL_DIR, 'run_web.py')] : [];
+  // 使用真正随包分发的入口，通过管道模拟 Chrome 握手，不注册或打开浏览器。
+  const host=win?resolve(process.env.SN_INSTALL_DIR,'SpeakNaturalHost.exe'):executable;
+  const request=Buffer.from(JSON.stringify({type:'ping'}));
+  const size=Buffer.alloc(4);
+  size.writeUInt32LE(request.length);
+  const result=spawnSync(host,['chrome-extension://odjcigkhpiaafhmhmlbjemeicidegeld/'],{
+    input:Buffer.concat([size,request]),timeout:45000,windowsHide:true
+  });
+  if(result.status!==0 || result.stdout.length<4 ||
+      result.stdout.readUInt32LE()!==result.stdout.length-4 ||
+      !JSON.parse(result.stdout.subarray(4).toString()).ready) throw Error('安装版 Chrome 组件握手失败');
   const app = spawn(executable, args, {
     stdio: 'inherit',
     env: {...process.env, SPEAKNATURAL_PORT:'8790', BROWSER:'true', HF_HUB_OFFLINE:'1'}
