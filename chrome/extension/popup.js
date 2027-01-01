@@ -17,14 +17,56 @@ async function send(action) {
   const effective = mode === 'follow' && !policy?.cloud ? 'local' : mode;
   return chrome.tabs.sendMessage(tab.id, {action,mode:effective}, {frameId:0});
 }
+const origins=['https://*/*','http://*/*'];
+const autoId='reading-owl';
+async function autoSetup(){
+  const control=$('#auto');
+  if(!chrome.permissions)return;
+  const registered=async()=> (await chrome.scripting.getRegisteredContentScripts({ids:[autoId]})).length>0;
+  control.checked=await chrome.permissions.contains({origins})&&await registered();
+  control.disabled=false;
+  control.onchange=async()=>{
+    control.disabled=true;
+    try{
+      if(control.checked){
+        if(!await chrome.permissions.request({origins})){
+          control.checked=false;
+          $('#info').textContent='未授权自动显示，仍可手动打开。';
+          return;
+        }
+        if(!await registered())await chrome.scripting.registerContentScripts([{
+          id:autoId,matches:origins,js:['owl.js','memo.js','reader.js','auto.js'],runAt:'document_idle',persistAcrossSessions:true
+        }]);
+        await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>globalThis.showReadingOwl()});
+        status=await send('status');
+        $('#tools').hidden=!!status;
+        $('footer').hidden=!status;
+      }else{
+        if(await registered())await chrome.scripting.unregisterContentScripts({ids:[autoId]});
+        await chrome.permissions.remove({origins});
+      }
+    }catch{
+      control.checked=await registered().catch(()=>false);
+      $('#info').textContent='请检查网站访问权限后重试。';
+    }finally{control.disabled=false;}
+  };
+}
 async function init() {
   $('[id=go]').disabled = true;
   [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!/^https?:/.test(tab.url || '')) throw Error();
-  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['owl.js','reader.js']});
+  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['owl.js','memo.js','reader.js']});
   status = await send('status');
   const key = 'navigation:' + new URL(tab.url).origin;
-  const prefs = await chrome.storage.local.get(['mode',key]);
+  const hideKey='hide:'+new URL(tab.url).origin;
+  const prefs = await chrome.storage.local.get(['mode',key,hideKey]);
+  $('#restore').hidden=!prefs[hideKey];
+  $('#restore').onclick=async()=>{
+    await chrome.storage.local.remove(hideKey);
+    if(!status)await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>globalThis.showReadingOwl()});
+    window.close();
+  };
+  autoSetup().catch(()=>{$('#auto').disabled=true;});
   $('#reuse').checked = !!prefs[key];
   $('#reuse').onchange = () => chrome.runtime.sendMessage({cacheSite:key,enable:$('#reuse').checked});
   $('#stats').textContent = '本页翻译批次 ' + (status?.batches || 0) + ' · 导航缓存命中 ' + (status?.hits || 0) + ' 条（不含模型内部重试）';

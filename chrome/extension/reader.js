@@ -259,6 +259,9 @@
       button:hover {filter:brightness(1.35)}
       button:not(:first-child)[aria-pressed=true],.rail>div button[aria-pressed=true]{outline:1px solid #efc474;background:#604922!important}
       button:disabled{cursor:default!important;opacity:.7}
+      .writing,.excerpts{max-height:46vh!important}
+      .excerpts summary b::after{content:'  ›';font:14px system-ui;color:#a6a69e}
+      .excerpts details[open] summary b::after{content:'  ⌄'}
       .rail{max-height:92vh;overflow:auto;scrollbar-width:none}
       .rail span{width:72px;overflow-wrap:anywhere;font-size:11px;text-align:center}
       .rail button:not(:first-child){width:100%}
@@ -356,7 +359,7 @@
     tail.hidden=true;
     root.append(preview,tail);
     const opt={signal:s.events.signal,passive:true};
-    window.speechSynthesis?.getVoices();
+
     let dismissTimer,autoTimer,hoverTimer,hoverTarget,hoverText,pointed;
     const sheet=new CSSStyleSheet();
     sheet.replaceSync('::highlight(sn-context){background:rgba(235,177,55,.24)}::highlight(sn-term){background:#ffcf69;color:#251900}');
@@ -376,9 +379,15 @@
       if(s.queued?.keep)s.backlog.push(s.queued);
       s.selection=s.queued=null;
       preview.hidden=tail.hidden=true;
+      preview.classList.remove('excerpts');
+      if(preview.classList.contains('writing')){
+        preview.classList.remove('writing');
+        preview.replaceChildren();
+      }
     };
     function showCard(){
       preview.replaceChildren();
+      preview.scrollTop=0;
       preview.hidden=false;
       place();
     }
@@ -628,23 +637,11 @@
         if(entry.expanded){append();lookup();}else display();
         hideLater();
       });
-      if(text.length<300 && 'speechSynthesis' in window){
-        action('朗读','用设备上的英语语音朗读',b=>{
-          try{
-            const synth=window.speechSynthesis;
-            const voice=synth.getVoices().find(v=>v.localService&&/^en[-_]/i.test(v.lang));
-            if(!voice){b.textContent='暂无本地英语语音';return;}
-            const speech=new SpeechSynthesisUtterance(text);
-            speech.voice=voice;speech.lang=voice.lang;
-            speech.onerror=()=>{if(valid())b.textContent='朗读失败，请重试';};
-            synth.speak(speech);
-          }catch(error){if(alive(s,error))b.textContent='朗读失败，请重试';}
-        });
-      }
+      if(text.length<300 && window.speechSynthesis) speaker(text,false);
       if(text!==raw) action('保留原选区','撤销自动补全',()=>choose({...info,text:raw,term:info.rawRange,fragment:true,suggestion:null}));
     }
     const pick=e=>{
-      if(!s.pick||s.hover||!e.isTrusted||!samePage(s)||e.target===panel) return;
+      if(preview.classList.contains('writing')||!s.pick||s.hover||!e.isTrusted||!samePage(s)||e.target===panel) return;
       if(e.type==='keyup'&&!e.key.startsWith('Arrow'))return;
       clearTimeout(hoverTimer);
       s.dismiss();
@@ -659,7 +656,7 @@
       choose({...context(range,raw),rawRange:range});
     };
     function inspect(target,x,y){
-      if(!alive(s)||!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
+      if(preview.classList.contains('writing')||!alive(s)||!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
       // 按文本位置命中，按钮禁止选中时用实际单词矩形兜底，不提交整个控件。
       const link=target.closest('a,button,[role=button],[role=link]');
       const hit=(node,offset)=>{
@@ -708,8 +705,65 @@
     },{...opt,capture:true});
     document.addEventListener('scroll',()=>{clearTimeout(hoverTimer);pointed=null;},{...opt,capture:true});
     for(const type of ['pointerup','keyup']) document.addEventListener(type,pick,opt);
+    function speaker(text,compact=true){
+      const b=action('朗读','用设备英语语音朗读',async btn=>{
+        const synth=window.speechSynthesis;
+        try{
+          if(!synth)throw Error();
+          const local=()=>synth.getVoices().find(v=>v.localService&&/^en(?:[-_]|$)/i.test(v.lang));
+          if(!local())await new Promise(resolve=>setTimeout(resolve,350));
+          if(!btn.isConnected)return;
+          const voice=local();
+          if(!voice){btn.textContent='暂无英语语音';return;}
+          const speech=new SpeechSynthesisUtterance(text);
+          speech.voice=voice;
+          speech.lang=voice.lang;
+          speech.onerror=()=>{btn.textContent='重试朗读';};
+          speech.onend=()=>{btn.textContent='朗读';};
+          btn.textContent='朗读中';
+          synth.speak(speech);
+        }catch(error){if(alive(s,error))btn.textContent='朗读失败';}
+      });
+      if(compact)b.style.cssText='float:right;font:12px system-ui;border:0;border-radius:12px;background:#343932;color:#ffe1a3;padding:4px 9px;cursor:pointer';
+      return b;
+    }
+    function part(parent,tag,text,css){
+      const el=document.createElement(tag);
+      el.textContent=text;
+      el.style.cssText=css;
+      parent.append(el);
+      return el;
+    }
+    function renderExcerpt(summary,gloss,row){
+      summary.replaceChildren();
+      gloss.replaceChildren();
+      const [brief,...lines]=(row.meaning||'').split('\n');
+      part(summary,'b',row.title,'color:#ffda92;font:650 18px/1.4 system-ui');
+      part(summary,'div',brief,'color:#faf5e9;font:14px/1.55 system-ui;margin-top:3px');
+      const caption='font:600 11px/1.6 system-ui;color:#98cdb9;letter-spacing:1px;margin:10px 0 2px';
+      for(const line of lines){
+        const match=line.match(/^(搭配|例句|用法)\s*[·：:]\s*(.+)$/);
+        if(!match){part(gloss,'div',line,'');continue;}
+        const [,name,body]=match;
+        const label=part(gloss,'div',name,caption);
+        const split=body.search(/[\u3400-\u9fff]/);
+        if(name!=='用法'&&split!==0){
+          const en=(split<0?body:body.slice(0,split)).replace(/[（(—–\s]+$/,'');
+          if(name==='例句'&&en)label.append(speaker(en));
+          part(gloss,'div',en,'color:#fff6de');
+          if(split>0)part(gloss,'div',body.slice(split).replace(/[）)]$/,''),'color:#b7bfb9;font-size:13px');
+        }else part(gloss,'div',body,'color:#d3d9d3');
+      }
+      if(row.sentence&&row.sentence!==row.title){
+        const label=part(gloss,'div','原文',caption+';border-top:1px solid #ffffff20;padding-top:8px');
+        label.append(speaker(row.sentence));
+        part(gloss,'div',row.sentence,'color:#b7bfb9;font-size:13px');
+      }
+    }
     async function notes(filter='page'){
       s.dismiss();showCard();
+      preview.classList.add('excerpts');
+      window.speechSynthesis?.getVoices();
       const heading=document.createElement('strong');
       preview.append(heading,document.createElement('br'));
       heading.textContent='读取本机笔记…';
@@ -719,21 +773,30 @@
       }
       const r=await send({type:'recent',filter});
       if(!heading.isConnected)return;
-      if(!r?.ok){heading.textContent='未连接笔记本，请检查本机组件';return;}
-      heading.textContent='笔记本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
-      if(!r.items.length)preview.append('\n暂无收录');
+      if(!r?.ok){heading.textContent='未连接摘录本，请检查本机组件';return;}
+      heading.textContent='摘录本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
+      if(!r.items.length){
+        preview.append(filter==='page'?'\n暂无收录。可查看「今日」或「最近」。':'\n暂无收录');
+      }
       for(const row of r.items){
         const item=document.createElement('details'),summary=document.createElement('summary');
         item.style.cssText='padding:9px 0;border-bottom:1px solid #ffffff28;cursor:pointer';
-        summary.style.color='#ffda92';
-        summary.textContent=row.title;
+        const read=speaker(row.title);
+        summary.style.cssText='list-style:none;cursor:pointer;padding-right:60px';
         const date=document.createElement('small');
         date.style.cssText='font:10px system-ui;color:#a1a499;display:block;margin-top:6px';
-        date.textContent=row.day;
+        try{
+          const url=new URL(row.site||(filter==='page'?location.origin+location.pathname:''));
+          if(['http:','https:'].includes(url.protocol)){
+            const link=part(date,'a',url.hostname+' ↗','color:#a1a499;text-decoration:none');
+            link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';link.title=row.page||url.hostname;
+          }
+        }catch{}
+        date.append((date.childNodes.length?'  ·  ':'')+row.day);
         const gloss=document.createElement('div');
         gloss.style.cssText='font:14px/1.65 system-ui;white-space:pre-line;margin:7px 0';
-        gloss.textContent=row.meaning;
-        item.append(summary,gloss,row.sentence,date);
+        renderExcerpt(summary,gloss,row);
+        item.append(summary,gloss,date);
         if(!detailed(row.meaning)){
           const fill=action('补充解释','为这条原句生成搭配、例句和用法',b=>{
             b.disabled=true;
@@ -741,7 +804,8 @@
             const task={key,text:row.title,sentence:row.sentence,keep:true,line:gloss,
               persist:async()=>{
                 const r=await send({type:'enrich',text:row.title,sentence:row.sentence,meaning:task.meaning});
-                gloss.textContent=task.meaning;
+                row.meaning=task.meaning;
+                renderExcerpt(summary,gloss,row);
                 if(r?.ok)b.remove();
                 else{b.disabled=false;b.textContent='重试保存';}
               },
@@ -754,18 +818,31 @@
           });
           item.append(fill);
         }
-        preview.append(item);
+        const wrap=part(preview,'div','','display:flow-root;white-space:normal');
+        read.style.marginTop='10px';
+        wrap.append(read,item);
       }
       action('学习中心 ↗','打开 SpeakNatural 复习网页笔记',openApp);
-      action('关闭','收起笔记本',s.dismiss);
+      action('关闭','收起摘录本',s.dismiss);
     }
-    button('查看本页、今日或最近收藏','笔记本',()=>notes());
+    button('查看本页、今日或最近收藏','摘录本',()=>notes());
+    button('本机自动保存，随时查找或导出','随手记',()=>{
+      s.dismiss();showCard();
+      preview.classList.add('writing');
+      globalThis.mountQuickMemo(preview,s.dismiss);
+    });
     button('打开软件、调整划词或关闭浮窗','•••',()=>{
       s.dismiss();showCard();
       preview.append('阅读工具 · '+({local:'仅本地',follow:'智能',cloud:'仅云端'}[s.mode])+'\n');
       action('打开软件 ↗','打开 SpeakNatural',b=>openApp(b,'desktop'));
       action('划词方式','选择选中划词或指向划词',options);
-      action('关闭浮窗','关闭浮窗并移除译文',end);
+      action('本页隐藏','刷新后可以再次显示',end);
+      action('本站隐藏','不再自动显示，可在扩展面板恢复',async b=>{
+        try{
+          await chrome.storage.local.set({['hide:'+location.origin]:true});
+          if(session===s)end();
+        }catch{b.textContent='设置失败';}
+      });
     });
     root.append(box);
     document.body.append(panel);
@@ -786,8 +863,8 @@
     clearTimeout(s.timer);
     clearTimeout(s.menuTimer);
     clearTimeout(s.scrollTimer);
-    s.observer.disconnect();
-    s.viewport.disconnect();
+    s.observer?.disconnect();
+    s.viewport?.disconnect();
     s.events.abort();
     for (const {host} of s.rendered.values()) { host.cleanup?.(); host.remove(); }
     s.dismiss();
@@ -799,6 +876,7 @@
     if (!samePage(s)) return end();
     s.dismiss();
     s.paused = !(resume || s.paused);
+    if(!s.paused&&!s.observer)watch(s);
     s.error = '';
     // 暂停时不再提交新批次，保留本页授权和已发出的响应。
     for (const {host,display} of s.rendered.values()) host.style.setProperty('display',s.paused?'none':display,'important');
@@ -992,9 +1070,17 @@
       s.scrollTimer = setTimeout(()=>{s.scrollTimer=null; schedule();},110);
     },{...opt,capture:true});
     window.addEventListener('pagehide',end,opt);
-    watch(s);
+    if(!paused)watch(s);
     schedule();
   }
+  globalThis.showReadingOwl=async()=>{
+    if(session||!document.body||window.top!==window)return;
+    const key='hide:'+location.origin;
+    try{
+      const prefs=await chrome.storage.local.get(['mode',key]);
+      if(!session&&!prefs[key])start(prefs.mode||'follow',true);
+    }catch(error){if(session)alive(session,error);}
+  };
   chrome.runtime.onMessage.addListener(({action,mode},sender,reply) => {
     if (sender.id !== chrome.runtime.id || sender.tab) return;
     if (action === 'tools' && !session) start(mode,true);
