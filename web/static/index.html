@@ -30,7 +30,7 @@
     <button data-view="chat" data-tip="中英文混合提问，结合上下文辨析、批改或解释"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 16H3V4H18V15H9L4 19V16M12 19H16L20 22V19H22V9"/></svg>英语答疑</button>
     <button data-view="practice" data-tip="说或写一句英文，模型改成地道表达；可听发音、看为什么这么改、存进档案"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5L19 9M4 20L9 19L22 6L18 2L5 15Z M13 21H22"/></svg>表达批改</button>
     <button data-view="parse" data-tip="拆解复杂句子的结构，弄懂它为什么这么写，可存成复习笔记"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 3H15V8H9Z M12 8V12H5V16 M12 12H19V16 M2 16H8V21H2Z M16 16H22V21H16Z"/></svg>长难句</button>
-    <button data-view="archive" data-tip="你积累的全部记录。可以让模型分析你反复出现的语法习惯"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4H22V9H2Z M4 9V21H20V9 M10 13H14"/></svg>档案 <span id="arc-count">—</span></button>
+    <button data-view="archive" data-tip="查看网页笔记、练习情境表达或分析学习记录"><svg class="glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 4H22V9H2Z M4 9V21H20V9 M10 13H14"/></svg>学习中心 <span id="arc-count">—</span></button>
   </nav>
 
   <!-- 环境提示条：语音模型在下载 / 没装 ollama。没话说时完全不占位置 -->
@@ -64,7 +64,7 @@
           <label class="model-line">英语答疑<select data-module="chat"></select></label>
           <label class="model-line">表达批改<select data-module="practice"></select></label>
           <label class="model-line">长难句<select data-module="parse"></select></label>
-          <label class="model-line">档案分析<select data-module="archive"></select></label>
+          <label class="model-line">学习中心<select data-module="archive"></select></label>
         </details>
       </div>
       <div class="row">
@@ -464,6 +464,16 @@
 
   <!-- ==================== 档案 ==================== -->
   <section class="view" id="v-archive">
+    <section id="reading">
+      <div class="row"><b>网页笔记</b><small id="reading-summary"></small>
+        <button class="pill acc" id="reading-start" disabled data-tip="按到期顺序练一条，使用学习中心模型策略处理选文和语境">开始复习</button>
+        <button class="pill" id="reading-refresh" data-tip="重新读取本机网页笔记">刷新</button>
+      </div>
+      <small>开始练习时，选文、语境和回答会按模型策略处理，可能发送至云端。</small>
+      <div id="reading-round" hidden aria-live="polite"></div>
+      <input type="search" id="reading-find" placeholder="搜索网页笔记、类型、来源或原句">
+      <div id="reading-notes"></div>
+    </section>
     <h2>复习与诊断</h2>
     <div class="diagnostics">
       <button id="a-analyze" data-tip="让模型从最近 30 条造句中找出反复出现的错误">语法习惯分析<small>最近 30 条造句</small></button>
@@ -503,5 +513,6 @@
 <script src="/static/dialogs.js"></script>
 <script src="/static/routing.js"></script>
 <script src="/static/setup.js"></script>
+<script src="/static/notebook.js"></script>
 </body>
 </html>

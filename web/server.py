@@ -21,13 +21,14 @@ from fastapi.staticfiles import StaticFiles
 
 import review
 
-from web import dialogs, bundle, engine, prompts, routing, stt, store, tts, setup, updates
+from web import notebook, dialogs, bundle, engine, prompts, routing, stt, store, tts, setup, updates
 
 # 不能写 Path(__file__).parent —— 打包后 __file__ 在 archive 里，目录并不存在
 STATIC_DIR = bundle.resource('web', 'static')
 
 app = FastAPI(title='SpeakNatural')
 app.include_router(dialogs.router)
+app.include_router(notebook.router)
 app.include_router(setup.router)
 app.include_router(updates.router)
 
@@ -331,6 +332,8 @@ def word_analyze(payload: dict = Body(...)):
     word = (payload.get('word') or '').strip()
     if not word:
         return ndjson(iter([{'error': '请先输入单词或短语'}]))
+    if len(word) <= 150:
+        notebook.record_lookup(word)
     return _start(payload, 'word', [
         {'role': 'system', 'content': prompts.WORD_SYSTEM_PROMPT},
         {'role': 'user', 'content': word},

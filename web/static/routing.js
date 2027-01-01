@@ -1,5 +1,5 @@
 // 模型策略由后端决定。页脚显示预计来源，实际使用的模型随回答返回。
-const moduleNames = {word:'单词', chat:'英语答疑', practice:'表达批改', parse:'长难句', archive:'档案分析'};
+const moduleNames = {word:'单词', chat:'英语答疑', practice:'表达批改', parse:'长难句', archive:'学习中心'};
 const modeNames = {smart:'智能', cloud:'仅云端', local:'仅本地', local_first:'本地优先', custom:'按模块'};
 const providerNames = {groq:'Groq', cloudflare:'Cloudflare'};
 let routeBusy = false;
