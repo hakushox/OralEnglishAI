@@ -80,5 +80,12 @@
   $('#reading-start').onclick=()=>round(items.find(n=>n.due<=today));
   $('#reading-refresh').onclick=load;
   $('[data-view="archive"]').addEventListener('click',load);
+  if(location.hash==='#learning'){
+    const open=()=>{
+      if(runtimeInfo) $('[data-view="archive"]').click();
+      else if(performance.now()<12000) setTimeout(open,150);
+    };
+    open();
+  }
   window.addEventListener('focus',()=>{if(shelf.getClientRects().length) load();});
 })();

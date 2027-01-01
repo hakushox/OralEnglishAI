@@ -332,8 +332,6 @@ def word_analyze(payload: dict = Body(...)):
     word = (payload.get('word') or '').strip()
     if not word:
         return ndjson(iter([{'error': '请先输入单词或短语'}]))
-    if len(word) <= 150:
-        notebook.record_lookup(word)
     return _start(payload, 'word', [
         {'role': 'system', 'content': prompts.WORD_SYSTEM_PROMPT},
         {'role': 'user', 'content': word},

@@ -26,6 +26,45 @@ def policy():
                              'localFallback': True in devices}
 
 
+def open_learning(desktop=False):
+    """只使用本机固定入口。已有桌面窗口交由原启动器激活。"""
+    import os
+    import subprocess
+    import time
+    from web import runtime
+    preferred = int(os.environ.get('SPEAKNATURAL_PORT') or 8765)
+    marker = runtime.SAVE_DIR / f'web-{preferred}.port'
+
+    def running():
+        try:
+            port = int(marker.read_text(encoding='ascii'))
+        except (OSError, ValueError):
+            return None, None
+        return port, runtime.probe(port) if 0 < port < 65536 else None
+
+    port, service = running()
+    if desktop and sys.platform == 'darwin' and (not service or service.get('desktop')):
+        for app in (Path('/Applications/SpeakNatural.app'),Path.home()/'Applications/SpeakNatural.app'):
+            if app.is_dir():
+                subprocess.run(['/usr/bin/open',str(app)],check=True,timeout=8)
+                return {'ok':True}
+    if not service or service.get('desktop'):
+        root = Path(__file__).resolve().parents[1]
+        child = subprocess.Popen([sys.executable, '-B', str(root/'run_web.py')], cwd=root,
+                                 env=dict(os.environ,BROWSER='true'), start_new_session=True,
+                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        if service:
+            return {'ok':child.wait(timeout=10)==0}
+        for _ in range(60):
+            time.sleep(.15)
+            port, service = running()
+            if service or child.poll() is not None:
+                break
+    if service and service.get('product') == 'SpeakNatural':
+        return {'ok':True,'port':port}
+    return {'error':'未能启动，请从本机打开 SpeakNatural。'}
+
+
 def translate(request, session=None):
     if not isinstance(request, dict):
         raise ValueError
@@ -33,11 +72,11 @@ def translate(request, session=None):
         return {'ready': True}
     if request == {'type': 'status'}:
         return policy()[2]
-    if request.get('type') in ('seen','save'):
+    if request.get('type') in ('open','desktop'):
+        return open_learning(request['type']=='desktop')
+    if request.get('type') in ('saved','save','append','recent'):
         from web import notebook
-        if request['type'] == 'seen':
-            return {'count': notebook.seen(request['text'])}
-        return notebook.save(request)
+        return {'saved':notebook.status,'recent':notebook.recent}.get(request['type'],notebook.save)(request)
     texts, mode = request.get('texts'), request.get('mode')
     if (mode not in ('local', 'follow', 'cloud') or not isinstance(texts, list)
             or not 1 <= len(texts) <= 16

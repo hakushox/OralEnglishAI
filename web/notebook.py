@@ -20,7 +20,6 @@ def database():
     try:
         db.executescript("""
         PRAGMA foreign_keys=ON;
-        CREATE TABLE IF NOT EXISTS seen(term TEXT PRIMARY KEY,n INTEGER);
         CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY AUTOINCREMENT, term TEXT UNIQUE,
             title TEXT, kind TEXT, depth INTEGER, due TEXT, streak INTEGER DEFAULT 0,
             previous TEXT DEFAULT '[]', feedback TEXT DEFAULT '', revision INTEGER DEFAULT 0);
@@ -43,21 +42,29 @@ def clean(value, limit):
     return ' '.join(value.split())
 
 
-def seen(text):
-    key = clean(text, 4500).casefold()
-    if not key or len(key) > 150:
-        return 0
+def status(data):
+    key = clean(data['text'], 4500).casefold()
+    sentence = clean(data['sentence'], 12000)
     with database() as db:
-        db.execute('INSERT INTO seen VALUES(?,1) ON CONFLICT(term) DO UPDATE SET n=n+1', (key,))
-        return db.execute('SELECT n FROM seen WHERE term=?', (key,)).fetchone()[0]
+        row = db.execute("""SELECT id, EXISTS(SELECT 1 FROM contexts WHERE note=notes.id AND sentence=?) known,
+            (SELECT meaning FROM contexts WHERE note=notes.id AND meaning!='' ORDER BY id DESC LIMIT 1) meaning
+            FROM notes WHERE term=?""", (sentence,key)).fetchone()
+        return dict(ok=True, saved=bool(row), known=bool(row and row['known']),
+                    meaning=(row['meaning'] or '')[:1800] if row else '')
 
 
-def record_lookup(text):
-    # 独立统计失败时不影响查词。
-    try:
-        return seen(text)
-    except (sqlite3.Error, OSError, ValueError):
-        return 0
+def recent(data):
+    day = date.today().isoformat()
+    url = clean(data['url'], 2048)
+    where, args = {'page': ('WHERE site=?',(url,)), 'today': ('WHERE day=?',(day,)),
+                   'recent': ('',())}[data['filter']]
+    with database() as db:
+        rows = db.execute("""SELECT substr(title,1,160) title,substr(meaning,1,400) meaning,
+            substr(sentence,1,500) sentence,day FROM contexts JOIN notes ON notes.id=note
+            """ + where + ' ORDER BY contexts.id DESC LIMIT 30', args)
+        return dict(ok=True,items=[dict(r) for r in rows],
+                    today=db.execute('SELECT count(*) FROM contexts WHERE day=?',(day,)).fetchone()[0],
+                    total=db.execute('SELECT count(*) FROM notes').fetchone()[0])
 
 
 def save(data):
@@ -76,22 +83,21 @@ def save(data):
     if not meaning and old:
         meaning = str(old.get('usage',''))[:400]
     with database() as db:
-        row = db.execute('SELECT n FROM seen WHERE term=?',(key,)).fetchone()
-        repeat = bool(old or (row and row[0]>1))
-        db.execute('INSERT OR IGNORE INTO notes(term,title,kind,depth,due) VALUES(?,?,?,?,?)',
-                   (key,title,data['kind'],2 if repeat else 1,day))
-        note = db.execute('SELECT id FROM notes WHERE term=?',(key,)).fetchone()[0]
+        existing = db.execute('SELECT id FROM notes WHERE term=?',(key,)).fetchone()
+        if not existing and data.get('type') == 'append':
+            return dict(ok=False)
+        if existing:
+            note = existing[0]
+        else:
+            note = db.execute('INSERT INTO notes(term,title,kind,depth,due) VALUES(?,?,?,?,?)',
+                              (key,title,data['kind'],2 if old else 1,day)).lastrowid
+        if db.execute('SELECT 1 FROM contexts WHERE note=? AND sentence=?',(note,sentence)).fetchone():
+            return dict(ok=True,added=False)
         added = db.execute('INSERT OR IGNORE INTO contexts(note,sentence,meaning,page,site,day) VALUES(?,?,?,?,?,?)',
                            (note,sentence,meaning,clean(data['page'],300),url,day)).rowcount
-        if not added and data.get('meaning'):
-            db.execute("UPDATE contexts SET meaning=? WHERE note=? AND sentence=? AND site=? AND meaning=''",
-                       (clean(data['meaning'],6000),note,sentence,url))
-        if added or repeat:
-            db.execute('UPDATE notes SET due=?,depth=max(depth,?),revision=revision+1 WHERE id=?',
-                       (day,2 if repeat else 1,note))
         counts = db.execute('SELECT count(*),sum(site=?) FROM contexts WHERE day=?',(url,day)).fetchone()
         return dict(ok=True,added=bool(added),today=counts[0],pageCount=counts[1] or 0,
-                    previous=repeat,usage=str((old or {}).get('usage',''))[:400])
+                    previous=bool(old or existing),usage=str((old or {}).get('usage',''))[:400])
 
 
 @router.post('/list')
