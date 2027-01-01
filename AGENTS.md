@@ -7,7 +7,7 @@
 
 ## 现在的状态
 
-- worker/ 已通过 GitHub master 连接 Cloudflare Workers Builds，生产域名 speaknatural-pilot.duskreaper123.workers.dev。独立 FastAPI 0.141.1 服务尚未接入扩展。线上私测验证通过，首次翻译返回 502，改为 openai/gpt-oss-120b 后仍返回 502。已同步 wrangler.toml，新增 Groq 鉴权、模型、参数、网络和响应诊断，仅返回预设分类及上游状态码。7 项隔离测试与 Wrangler 打包预检通过，待验证线上诊断与实际速度。此 Mac 访问 workers.dev 需要系统代理。原 worker/bench.py 对比测速须显式设置 GROQ_MODEL=openai/gpt-oss-120b，默认不走代理。
+- worker/ 已通过 GitHub master 连接 Cloudflare Workers Builds，生产域名 speaknatural-pilot.duskreaper123.workers.dev。独立 FastAPI 0.141.1 服务尚未接入扩展。线上私测验证通过，首次翻译返回 502，改为 openai/gpt-oss-120b 后仍返回 502。已同步 wrangler.toml，新增 Groq 鉴权、模型、参数、网络和响应诊断，仅返回预设分类及上游状态码。7 项隔离测试与 Wrangler 打包预检通过，已从线上确认 GitHub 自动部署和请求阶段诊断。本地 workerd 验证当前兼容日期拒绝 redirect=error，已改 manual 并拒绝 3xx，待复测实际速度。此 Mac 访问 workers.dev 需要系统代理。原 worker/bench.py 对比测速须显式设置 GROQ_MODEL=openai/gpt-oss-120b，默认不走代理。
 
 - Chrome 0.3.10 源码版，安装版仍为 2.3.5。短标签本地、智能首批最多 8 条，成功后可合至 16 条。全局最多并发两批，本地及智能合计最多一批。隐藏或结束时暂停正文观察，结束撤回排队正文。最多保留一个普通、两个授权空闲翻译连接。单词本顶部 × 和外部点击都能关闭，随手记不变。主动选中上次答错且到期的已存词时，复用 web/notebook.py 的收录状态，和收录满十条的提醒合计每天最多一次。需要重载扩展并刷新页面，提醒需新源码组件，旧安装版没有到期字段。
 - Chrome 无头模拟 48 个菜单项，固定每批 80 毫秒，6 批降至 4 批。15 页模拟 14 页隐藏，3 秒渲染主线程合计 1.71% 降至 0.96%，隐藏页零绘制。详见 chrome/bench_reader.py。chrome/bench_local.py 本机 4B MLX 16 个菜单项完整，Study 存在误译。chrome/bench_host.py 独立组件握手单进程 RSS 约 81 MiB，含共享页。未在 Windows 和真实多页连续浏览验证。

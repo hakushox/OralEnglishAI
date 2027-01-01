@@ -38,12 +38,15 @@ def parse(result, count):
 async def cloud(env, data):
     from js import Object, fetch
     from pyodide.ffi import to_js
-    options = dict(method='POST', redirect='error', body=json.dumps(data),
+    # 当前兼容日期不支持 error。手动拦截重定向，避免转发授权头。
+    options = dict(method='POST', redirect='manual', body=json.dumps(data),
                    headers={'Authorization': 'Bearer ' + env.GROQ_API_KEY,
                             'Content-Type': 'application/json'})
     init = to_js(options, dict_converter=Object.fromEntries)
     try:
         r = await fetch(URL, init)
+        if 300 <= r.status < 400:
+            return r.status, ''
         return r.status, await r.text()
     except Exception:
         raise HTTPException(502, 'Worker 请求 Groq 或读取响应失败') from None
@@ -63,6 +66,8 @@ async def local_request(key, data):
 
 def translations(status, body, count):
     # 上游错误正文可能包含原文，只按已知错误码分类，不回传正文或异常。
+    if 300 <= status < 400:
+        raise HTTPException(502, 'Groq 返回重定向，已停止请求')
     if status == 429:
         raise HTTPException(429, 'Groq 限流或额度不足')
     if status in (408, 504):
@@ -114,7 +119,7 @@ async def translate(request: Request):
         raise HTTPException(503, '私测服务尚未配置')
     if not secrets.compare_digest(request.headers.get('authorization','').encode(),
                                   ('Bearer ' + token).encode()):
-        raise HTTPException(401, '私测令牌缺失或无效')
+        raise HTTPException(401, '私测令牌缺失或无效', headers={'WWW-Authenticate': 'Bearer'})
     if local:
         now = time.monotonic()
         recent = [t for t in getattr(app.state, 'recent', []) if now-t < 60]

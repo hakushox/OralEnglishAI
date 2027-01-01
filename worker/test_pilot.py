@@ -19,7 +19,9 @@ class PilotTests(unittest.TestCase):
         return self.client.post('/translate', headers=self.headers, json={'texts':texts})
 
     def test_private(self):
-        self.assertEqual(self.client.post('/translate').status_code,401)
+        r = self.client.post('/translate')
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.headers['WWW-Authenticate'], 'Bearer')
         self.assertEqual(self.post(['Hello']).json(),dict(source='模拟响应', translations=['模拟译文']))
         del os.environ['PILOT_MOCK']
         self.assertEqual(self.post(['Hello']).status_code,503)
@@ -44,6 +46,7 @@ class PilotTests(unittest.TestCase):
         import httpx
         os.environ.update(PILOT_MOCK='0', GROQ_API_KEY='私密测试值')
         for status, code, expected, detail in [
+            (307, None, 502, '重定向'),
             (401, None, 502, '密钥验证失败'),
             (403, None, 502, '拒绝访问'),
             (400, 'model_decommissioned', 502, '模型不存在'),
@@ -94,3 +97,7 @@ class PilotTests(unittest.TestCase):
         with patch.dict('sys.modules', {'js':js,'pyodide.ffi':ffi}):
             result = asyncio.run(cloud(SimpleNamespace(GROQ_API_KEY='dummy'), {}))
             self.assertEqual(result, (401, '{}'))
+            self.assertEqual(js.fetch.await_args.args[1]['redirect'], 'manual')
+            response.status = 307
+            self.assertEqual(asyncio.run(cloud(SimpleNamespace(GROQ_API_KEY='dummy'), {})), (307, ''))
+            response.text.assert_awaited_once()
