@@ -1,4 +1,5 @@
 """隔离临时笔记库，禁止真实模型和用户数据。"""
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,6 +43,25 @@ class NotebookTests(unittest.TestCase):
             row=db.execute('SELECT due,depth,revision FROM notes').fetchone()
             self.assertEqual(tuple(row),('2030-11-11',3,9))
         self.assertNotIn('private',str(notebook.recent(dict(filter='recent',url='https://example.org'))))
+
+    def test_lookup_and_enrich(self):
+        answer=dict(meaning='稍等',phrase='hold on a minute',example='Hold on a minute.',usage='口语中请对方稍等')
+        with patch('web.engine.stream_local',return_value=[{'delta':json.dumps(answer)}]) as model:
+            result=chrome_host.translate(dict(mode='local',texts=['hold on'],lookup=True,context=self.note['sentence']))
+            model.assert_called_once()
+            self.assertEqual(json.loads(model.call_args.args[0][1]['content']),
+                             dict(target='hold on',context=self.note['sentence']))
+        detail=result['translations'][0]
+        self.assertEqual(len(detail.splitlines()),4)
+        request=dict(self.note,type='enrich',meaning=detail)
+        self.assertFalse(chrome_host.translate(request)['ok'])
+        notebook.save(dict(self.note,meaning='稍等'))
+        self.assertTrue(chrome_host.translate(request)['ok'])
+        self.assertEqual(notebook.status(self.note)['meaning'],detail)
+        other=dict(self.note,sentence='Hold on to me.')
+        self.assertEqual(notebook.status(other)['meaning'],'')
+        notebook.save(dict(other,meaning=detail))
+        self.assertEqual(notebook.recent(dict(other,filter='recent'))['items'][0]['meaning'],detail)
 
     def test_storage(self):
         self.assertEqual(self.client.post('/api/notebook/list').status_code,403)

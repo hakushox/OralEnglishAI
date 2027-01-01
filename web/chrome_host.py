@@ -74,9 +74,9 @@ def translate(request, session=None):
         return policy()[2]
     if request.get('type') in ('open','desktop'):
         return open_learning(request['type']=='desktop')
-    if request.get('type') in ('saved','save','append','recent'):
+    if request.get('type') in ('saved','save','append','recent','enrich'):
         from web import notebook
-        return {'saved':notebook.status,'recent':notebook.recent}.get(request['type'],notebook.save)(request)
+        return {'saved':notebook.status,'recent':notebook.recent,'enrich':notebook.enrich}.get(request['type'],notebook.save)(request)
     texts, mode = request.get('texts'), request.get('mode')
     if (mode not in ('local', 'follow', 'cloud') or not isinstance(texts, list)
             or not 1 <= len(texts) <= 16
@@ -90,11 +90,18 @@ def translate(request, session=None):
     if request.get('cloudBlocked') is True:
         session.denied = True
     items = {f'p{i}': value for i, value in enumerate(texts)}
-    schema = structured.record(**dict.fromkeys(items, structured.TEXT))
     prompt = PROMPT
-    if request.get('lookup') and len(texts)==1:
+    fields = list(items)
+    lookup = request.get('lookup') is True and len(texts)==1
+    if lookup:
         from web.prompts import READING_LOOKUP_SYSTEM_PROMPT
         prompt = READING_LOOKUP_SYSTEM_PROMPT
+        context = request.get('context', '')
+        if not isinstance(context,str) or len(context)>12000:
+            raise ValueError
+        items = {'target':texts[0], 'context':context if context!=texts[0] else ''}
+        fields = ['meaning','phrase','example','usage']
+    schema = structured.record(**dict.fromkeys(fields, structured.TEXT))
     messages = [{'role': 'system', 'content': prompt},
                 {'role': 'user', 'content': json.dumps(items, ensure_ascii=False)}]
     devices, target = (True,), ''
@@ -107,7 +114,7 @@ def translate(request, session=None):
             devices = (True,)
         elif mode == 'cloud':
             devices = (False,)
-    problem = '译文格式不完整，请重试'
+    problem = '解释不完整，请重试' if lookup else '译文格式不完整，请重试'
     for local in devices:
         stream = (engine.stream_local(messages, 0.1, module='chat', schema=schema) if local
                   else engine.stream_cloud(messages, 0.1, target=target, schema=schema, session=session))
@@ -121,12 +128,20 @@ def translate(request, session=None):
             data = json.loads(raw[raw.index('{'):raw.rindex('}') + 1])
         except ValueError:
             continue
-        if (isinstance(data, dict) and data.keys() == items.keys()
+        if (isinstance(data, dict) and data.keys() == set(fields)
                 and all(isinstance(t, str) and t.strip() and len(t) <= 12000 for t in data.values())):
             source = next((e['source'] for e in events if e.get('source')), '')
             if session.denied and local:
                 source += ' · 钥匙串未授权，本页使用本地'
-            return {'translations': [data[k].strip() for k in items], 'source': source,
+            if lookup:
+                lines = [' '.join(data[k].split()) for k in fields]
+                detail = '{}\n搭配 · {}\n例句 · {}\n用法 · {}'.format(*lines)
+                if len(detail)>6000:
+                    continue
+                values = [detail]
+            else:
+                values = [data[k].strip() for k in items]
+            return {'translations': values, 'source': source,
                     'cloudBlocked': session.denied}
     return {'error': problem, 'cloudBlocked': session.denied}
 

@@ -42,15 +42,35 @@ def clean(value, limit):
     return ' '.join(value.split())
 
 
+def explanation(value):
+    if not isinstance(value,str) or len(value)>6000:
+        raise ValueError
+    return '\n'.join(line.strip() for line in value.splitlines() if line.strip())
+
+
+def enrich(data):
+    """只补回相同原句的解释，不恢复已移除的笔记，也不改变练习状态。"""
+    key = clean(data['text'],4500).casefold()
+    sentence = clean(data['sentence'],12000)
+    meaning = explanation(data['meaning'])
+    if len(meaning.splitlines()) < 3:
+        raise ValueError
+    with database() as db:
+        updated = db.execute("""UPDATE contexts SET meaning=?
+            WHERE note=(SELECT id FROM notes WHERE term=?) AND sentence=?""",
+            (meaning,key,sentence))
+        return dict(ok=bool(updated.rowcount))
+
+
 def status(data):
     key = clean(data['text'], 4500).casefold()
     sentence = clean(data['sentence'], 12000)
     with database() as db:
         row = db.execute("""SELECT id, EXISTS(SELECT 1 FROM contexts WHERE note=notes.id AND sentence=?) known,
-            (SELECT meaning FROM contexts WHERE note=notes.id AND meaning!='' ORDER BY id DESC LIMIT 1) meaning
-            FROM notes WHERE term=?""", (sentence,key)).fetchone()
+            (SELECT meaning FROM contexts WHERE note=notes.id AND sentence=? AND meaning!='' ORDER BY id DESC LIMIT 1) meaning
+            FROM notes WHERE term=?""", (sentence,sentence,key)).fetchone()
         return dict(ok=True, saved=bool(row), known=bool(row and row['known']),
-                    meaning=(row['meaning'] or '')[:1800] if row else '')
+                    meaning=(row['meaning'] or '')[:6000] if row else '')
 
 
 def recent(data):
@@ -59,8 +79,8 @@ def recent(data):
     where, args = {'page': ('WHERE site=?',(url,)), 'today': ('WHERE day=?',(day,)),
                    'recent': ('',())}[data['filter']]
     with database() as db:
-        rows = db.execute("""SELECT substr(title,1,160) title,substr(meaning,1,400) meaning,
-            substr(sentence,1,500) sentence,day FROM contexts JOIN notes ON notes.id=note
+        rows = db.execute("""SELECT title,meaning,
+            sentence,day FROM contexts JOIN notes ON notes.id=note
             """ + where + ' ORDER BY contexts.id DESC LIMIT 30', args)
         return dict(ok=True,items=[dict(r) for r in rows],
                     today=db.execute('SELECT count(*) FROM contexts WHERE day=?',(day,)).fetchone()[0],
@@ -79,7 +99,7 @@ def save(data):
     day = date.today().isoformat()
     from web import store
     old = next((w for w in store.load_words() if str(w.get('word','')).casefold()==key),None)
-    meaning = clean(data.get('meaning',''),6000)
+    meaning = explanation(data.get('meaning',''))
     if not meaning and old:
         meaning = str(old.get('usage',''))[:400]
     with database() as db:
