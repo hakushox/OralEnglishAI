@@ -1,0 +1,9 @@
+.dev.vars*
+.env*
+.venv/
+.wrangler/
+.python_packages/
+node_modules/
+src/vendor/
+.venv-workers/
+python_modules/
