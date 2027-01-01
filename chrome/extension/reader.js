@@ -204,14 +204,15 @@
     session.rendered.set(node,{host,text,label,result,display:compact?'inline':'block'});
   }
   function report(s) {
-    s.message = s.error || (s.busy ? '翻译中' : s.paused ? '原文模式' : s.cloudBlocked ? '本地翻译' : '双语阅读');
-    s.label.textContent = s.message;
-    s.label.title = s.source || '';
-    if (s.error) s.reveal();
-    s.switcher.textContent = s.error ? '重试' : s.paused ? '双语' : '原文';
-    s.pickButton.style.background = s.pick ? '#604922' : '#34332d';
-    s.pickButton.textContent = s.pick ? '退出划词' : '划词';
-    s.pickButton.setAttribute('aria-pressed', String(!!s.pick));
+    const action=s.paused?'全文翻译':'结束翻译';
+    s.message=s.error || (s.busy?'翻译中':s.paused?'':'全文翻译中');
+    s.label.hidden=!s.error;
+    if(s.error)s.reveal();
+    s.label.textContent=s.error||'';
+    s.grip.dataset.tip=s.grip.title=action+' · 拖动可贴边';
+    s.grip.setAttribute('aria-label',action);
+    s.grip.setAttribute('aria-pressed',String(!s.paused));
+    s.pickButton.setAttribute('aria-pressed',String(!!s.pick));
     s.place();
   }
   function controls(s) {
@@ -238,7 +239,7 @@
       .folded:not(:hover):not(:focus-within) > :not(:first-child) {display:none}
       .folded:not(:hover):not(:focus-within) {opacity:.86}
       button:hover {filter:brightness(1.35)}
-      button[aria-pressed=true]{outline:1px solid #efc474;background:#604922!important}
+      button:not(:first-child)[aria-pressed=true],.rail>div button[aria-pressed=true]{outline:1px solid #efc474;background:#604922!important}
       button:disabled{cursor:default!important;opacity:.7}
       .rail{max-height:92vh;overflow:auto;scrollbar-width:none}
       .rail span{width:72px;overflow-wrap:anywhere;font-size:11px;text-align:center}
@@ -280,9 +281,12 @@
       if (!drag) place();
       foldLater();
     };
-    const grip = button('拖动猫头鹰调整位置，松开后贴边','',s.reveal);
+    const grip=s.grip=button('全文翻译','',()=>{
+      if(!moved) toggle(s);
+      moved=false;
+    });
     grip.style.cssText = 'border:none;padding:0;background:none;cursor:grab;touch-action:none;display:flex;';
-    grip.setAttribute('aria-label','展开阅读工具');
+    grip.onkeydown=()=>{moved=false;};
     const icon = document.createElement('canvas');
     grip.append(icon);
     box.prepend(grip);
@@ -341,6 +345,7 @@
       clearTimeout(dismissTimer);
       clearTimeout(autoTimer);
       clearMark();
+      if(s.queued?.keep)s.backlog.push(s.queued);
       s.selection=s.queued=null;
       preview.hidden=true;
     };
@@ -351,22 +356,42 @@
     }
     const hideLater=()=>{
       clearTimeout(dismissTimer);
-      dismissTimer=setTimeout(()=>{if (!preview.matches(':hover,:focus-within')) s.dismiss();},3000);
+      const waiting=s.selection && (s.selection===s.queued||s.selection===s.activeSelection);
+      dismissTimer=setTimeout(()=>{if (!preview.matches(':hover,:focus-within')) s.dismiss();},waiting?15000:3000);
     };
     preview.onpointerenter=()=>clearTimeout(dismissTimer);
-    preview.onpointerleave=()=>{if(s.selection?.saved) hideLater();};
+    preview.onpointerleave=()=>{if(s.selection) hideLater();};
     preview.onfocusout=preview.onpointerleave;
     preview.style.whiteSpace='pre-line';
     const send=async note=>{
       try{return await chrome.runtime.sendMessage({note});}catch{return null;}
     };
-    s.pickButton=button('选中英文查看原句，按住 Shift 可指向链接或按钮','划词',()=>{
+    s.pickButton=button('开关划词，右侧箭头设置取词方式','划词',()=>{
       clearTimeout(hoverTimer);
       s.dismiss();
       s.pick=!s.pick;
       report(s);
       place();
     });
+    function options(){
+      s.dismiss();showCard();
+      preview.append('划词方式 · '+(s.pick?'已开启':'已关闭')+'\n');
+      for(const [name,value] of [['选中划词',false],['指向划词',true]]){
+        const b=action(name,value?'鼠标停留 400 毫秒后取词':'拖选文字，或按住 Shift 指向取词',()=>{
+          clearTimeout(hoverTimer);
+          s.pick=true;s.hover=value;
+          report(s);s.dismiss();
+        });
+        if(!!s.hover!==value){b.style.color='#eee';b.style.background='#393b35';}
+      }
+      preview.append('\n选择一种方式即可开启。指向划词可能将所指内容和原句提交给当前模型。');
+    }
+    const arrow=button('选择选中划词或指向划词','⌄',options);
+    const pair=document.createElement('div');
+    pair.style.cssText='display:flex;gap:2px';
+    pair.append(s.pickButton,arrow);
+    box.append(pair);
+    arrow.style.padding='3px 6px';
     function action(label,tip,fn){
       const b=document.createElement('button');
       b.textContent=label;
@@ -386,7 +411,7 @@
     function context(range,raw) {
       const first=range.startContainer;
       const parent=first.nodeType===3?first.parentElement:first;
-      const block=parent.closest('p,li,blockquote,h1,h2,h3,h4,td,button,div,article')||parent;
+      const block=parent.closest('p,li,blockquote,h1,h2,h3,h4,td,button,[role=button],div,article')||parent;
       const basic={raw,text:raw,sentence:raw,term:range};
       if(first.nodeType!==3 || !block.contains(range.endContainer)) return basic;
       const walk=document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
@@ -437,6 +462,10 @@
       b.disabled=false;
       if(!r?.ok) b.textContent='打开失败，请重试';
     }
+    // 快速翻译只能用于首行预览，详情按原句单独缓存。
+    function detailed(value){
+      return value.split('\n').filter(x=>x.trim()).length>=3;
+    }
     function choose(info,hover=false){
       s.dismiss();
       const {raw,text,sentence,suggestion}=info;
@@ -445,31 +474,67 @@
       const title=document.createElement('strong'), line=document.createElement('div');
       title.textContent=text;
       title.style.color='#ffda92';
-      const entry=s.selection={text,sentence,line,meaning:s.lookups.get(text)||s.cache.get(text)?.value||''};
+      const key=JSON.stringify([text,sentence]);
+      const entry=s.selection={text,sentence,key,line,meaning:s.lookups.get(key)||s.cache.get(text)?.value||''};
       preview.append(title,line);
+      title.style.cssText='font:700 20px system-ui;color:#ffda92';
+      line.style.cssText='font:14px/1.6 system-ui;margin:4px 0 6px;white-space:pre-line';
+      if(suggestion&&text===raw){
+        const phrase=document.createElement('div');
+        phrase.style.cssText='display:flex;gap:12px;align-items:center;border-block:1px solid #ffffff20;padding:8px 0;color:#bcbfb4;font:12px system-ui';
+        phrase.textContent='原文搭配';
+        const link=action(suggestion,'查看完整搭配',()=>choose({...info,raw:suggestion,text:suggestion,term:info.phrase,suggestion:null}));
+        link.style.cssText='border:none;background:none;padding:0;color:#ffdb91;font:600 15px system-ui;cursor:pointer;text-decoration:underline;text-underline-offset:3px';
+        phrase.append(link);
+        preview.append(phrase);
+      }
+      hideLater();
       const valid=()=>entry===s.selection && samePage(s);
+      const extra=document.createElement('div');
+      extra.style.cssText='font:13px/1.65 system-ui;white-space:pre-line;color:#ede5d6;margin-bottom:6px';
+      preview.append(extra);
       const data={text,sentence,kind:info.fragment?'片段':classify(text),page:document.title.slice(0,300)};
       function display(){
-        line.textContent=entry.expanded?entry.meaning:entry.meaning.split('\n')[0].slice(0,160);
+        const [brief,...rest]=entry.meaning.split('\n');
+        line.textContent=entry.expanded?brief:brief.slice(0,160);
+        extra.hidden=!entry.expanded;
+        extra.textContent=entry.expanded?rest.join('\n'):'';
+        if(entry.expanded && !detailed(entry.meaning)) extra.textContent+='\n'+(entry.problem||'正在整理搭配和例句…');
+        if(valid()&&(!entry.expanded||entry.problem||detailed(entry.meaning)))hideLater();
       }
       entry.display=display;
+      entry.persist=()=>{
+        if(!entry.stored||!detailed(entry.meaning)||entry.persisted)return;
+        entry.persisted=true;
+        send({type:'enrich',text,sentence,meaning:entry.meaning}).then(r=>{
+          if(!r?.ok)entry.persisted=false;
+        });
+      };
       function lookup(){
-        if(entry.meaning && (entry.meaning.includes('\n')||!entry.expanded||s.lookups.has(text))) return display();
+        display();
+        if(detailed(entry.meaning)||(!entry.expanded&&entry.meaning))return;
+        entry.problem='';
         if(s.activeSelection===entry || s.queued===entry) return;
-        line.textContent='正在查询…';
+        if(!entry.meaning)line.textContent='正在查询…';
         s.queued=entry;
+        hideLater();
         schedule();
       }
       display();
       const status=send({type:'saved',text,sentence});
       const save=action('Save','保存英文原句及来源到学习中心',async b=>{
         b.disabled=true;
+        entry.expanded=true;
+        more.textContent='收起';
+        entry.keep=true;
+        lookup();
         const r=await send({...data,type:'save',meaning:entry.meaning});
+        if(r?.ok){entry.stored=true;entry.persist();}
         if(!valid()) return;
         if(!r?.ok){b.disabled=false;b.textContent='重试保存';return;}
         entry.saved=true;
         b.textContent='✓ Saved';
-        if(!r.added) return;
+        if(!r.added){display();return;}
         const head=document.createElement('small');
         head.style.color='#b8d9bf';
         head.textContent='今日 '+r.today+' 条 · 本页今日 '+r.pageCount+' 条\n';
@@ -501,6 +566,7 @@
             !info.term.startContainer.isConnected) return;
         entry.appending=true;
         const result=await send({...data,type:'append',meaning:entry.meaning});
+        if(result?.ok){entry.stored=true;entry.persist();}
         if(valid() && result?.added) save.textContent='✓ 已补充例句';
         if(valid() && !result?.ok) { save.disabled=false;save.textContent='重试保存'; }
       };
@@ -508,18 +574,20 @@
         if(!valid()||entry.saved) return;
         if(r?.saved){
           save.textContent='✓ Saved';save.disabled=true;
-          if(!entry.meaning && r.meaning){entry.meaning=r.meaning;display();}
+          entry.stored=!!r.known;
+          if(r.meaning && (!entry.meaning||detailed(r.meaning))){entry.meaning=r.meaning;display();}
         }
         if(s.paused && !entry.meaning) lookup();
       });
       if(!hover && !info.fragment) autoTimer=setTimeout(append,1100);
-      action('更多解释','查看搭配、例句和使用场景，缺少时使用当前引擎查询',async b=>{
+      const more=action('更多解释','查看搭配、例句和使用场景，缺少时使用当前引擎查询',async b=>{
         clearTimeout(dismissTimer);
         entry.expanded=!entry.expanded;
         b.textContent=entry.expanded?'收起':'更多解释';
         await status;
         if(!valid())return;
         if(entry.expanded){append();lookup();}else display();
+        hideLater();
       });
       if(text.length<300 && 'speechSynthesis' in window){
         action('朗读','用设备上的英语语音朗读',b=>{
@@ -532,10 +600,9 @@
         });
       }
       if(text!==raw) action('保留原选区','撤销自动补全',()=>choose({...info,text:raw,term:info.rawRange,fragment:true,suggestion:null}));
-      else if(suggestion) action(suggestion,'查看完整搭配',()=>choose({...info,raw:suggestion,text:suggestion,term:info.phrase,suggestion:null}));
     }
     const pick=e=>{
-      if(!s.pick||!e.isTrusted||!samePage(s)||e.target===panel) return;
+      if(!s.pick||s.hover||!e.isTrusted||!samePage(s)||e.target===panel) return;
       if(e.type==='keyup'&&!e.key.startsWith('Arrow'))return;
       clearTimeout(hoverTimer);
       s.dismiss();
@@ -551,24 +618,27 @@
     };
     function inspect(target,x,y){
       if(!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
+      // 按文本位置命中，按钮禁止选中时用实际单词矩形兜底，不提交整个控件。
       const link=target.closest('a,button,[role=button],[role=link]');
-      let info;
-      if(link){
-        const text=original(link);
-        if(!/[a-z]/i.test(text)||text.length>300)return;
-        const term=new Range();term.selectNodeContents(link);
-        info={raw:text,text,sentence:text,term};
-      }else{
-        const r=document.caretRangeFromPoint(x,y);
-        const node=r?.startContainer;
-        if(node?.nodeType!==3||!target.contains(node)||node.parentElement.closest(excluded))return;
-        const part=new Intl.Segmenter('en',{granularity:'word'}).segment(node.data).containing(r.startOffset);
-        if(!part?.isWordLike||!/[a-z]/i.test(part.segment))return;
-        r.setStart(node,part.index);r.setEnd(node,part.index+part.segment.length);
-        const rect=r.getBoundingClientRect();
-        if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return;
-        info={...context(r,part.segment),rawRange:r};
+      const hit=(node,offset)=>{
+        if(!node||node.nodeType!==3||node.parentElement.closest(excluded))return;
+        const words=new Intl.Segmenter('en',{granularity:'word'}).segment(node.data);
+        const r=new Range();
+        for(const part of offset==null ? words : [words.containing(offset),words.containing(Math.max(0,offset-1))]){
+          if(!part?.isWordLike||!/[a-z]/i.test(part.segment))continue;
+          r.setStart(node,part.index);r.setEnd(node,part.index+part.segment.length);
+          if([...r.getClientRects()].some(rect=>x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom))
+            return {...context(r,part.segment),rawRange:r};
+        }
+      };
+      const caret=document.caretRangeFromPoint(x,y);
+      let info=caret&&target.contains(caret.startContainer)&&hit(caret.startContainer,caret.startOffset);
+      if(!info&&link){
+        const walker=document.createTreeWalker(link,NodeFilter.SHOW_TEXT);
+        let node;
+        while(!info&&(node=walker.nextNode())) info=hit(node);
       }
+      if(!info)return;
       if(hoverTarget===target&&hoverText===info.text&&s.selection?.text===info.text)return;
       hoverTarget=target;hoverText=info.text;
       choose(info,true);
@@ -577,7 +647,7 @@
       if(!e.isTrusted)return;
       clearTimeout(hoverTimer);
       pointed=[e.target,e.clientX,e.clientY];
-      if(e.buttons||e.target===panel||!(s.hover||(s.pick&&e.shiftKey)))return;
+      if(e.buttons||e.target===panel||!(s.pick&&(s.hover||e.shiftKey)))return;
       hoverTimer=setTimeout(()=>inspect(...pointed),400);
     }
     document.addEventListener('pointermove',aim,opt);
@@ -596,15 +666,6 @@
     },{...opt,capture:true});
     document.addEventListener('scroll',()=>{clearTimeout(hoverTimer);pointed=null;},{...opt,capture:true});
     for(const type of ['pointerup','keyup']) document.addEventListener(type,pick,opt);
-    s.switcher=button('切换原文和双语，出错时可重试','原文',()=>toggle(s));
-    function toggleHover(){
-      clearTimeout(hoverTimer);
-      s.hover=!s.hover;
-      hover.setAttribute('aria-pressed',String(s.hover));
-      hover.textContent=s.hover?'指向中':'指向';
-      s.dismiss();
-    }
-    const hover=button('停留 400 毫秒取词。原文模式可能发送所指文字到当前云端引擎','指向',toggleHover);
     async function notes(filter='page'){
       s.dismiss();showCard();
       const heading=document.createElement('strong');
@@ -624,21 +685,46 @@
         item.style.cssText='padding:9px 0;border-bottom:1px solid #ffffff28;cursor:pointer';
         summary.style.color='#ffda92';
         summary.textContent=row.title;
-        item.append(summary,[row.meaning,row.sentence,row.day].filter(Boolean).join('\n'));
+        const date=document.createElement('small');
+        date.style.cssText='font:10px system-ui;color:#a1a499;display:block;margin-top:6px';
+        date.textContent=row.day;
+        const gloss=document.createElement('div');
+        gloss.style.cssText='font:14px/1.65 system-ui;white-space:pre-line;margin:7px 0';
+        gloss.textContent=row.meaning;
+        item.append(summary,gloss,row.sentence,date);
+        if(!detailed(row.meaning)){
+          const fill=action('补充解释','为这条原句生成搭配、例句和用法',b=>{
+            b.disabled=true;
+            const key=JSON.stringify([row.title,row.sentence]);
+            const task={key,text:row.title,sentence:row.sentence,keep:true,line:gloss,
+              persist:async()=>{
+                const r=await send({type:'enrich',text:row.title,sentence:row.sentence,meaning:task.meaning});
+                gloss.textContent=task.meaning;
+                if(r?.ok)b.remove();
+                else{b.disabled=false;b.textContent='重试保存';}
+              },
+              display:()=>{}};
+            task.failed=msg=>{gloss.textContent=msg;b.disabled=false;};
+            if(s.lookups.has(key)){task.meaning=s.lookups.get(key);task.persist();return;}
+            gloss.textContent='正在补充解释…';
+            s.backlog.push(task);
+            schedule();
+          });
+          item.append(fill);
+        }
         preview.append(item);
       }
       action('学习中心 ↗','打开 SpeakNatural 复习网页笔记',openApp);
       action('关闭','收起笔记本',s.dismiss);
     }
     button('查看本页、今日或最近收藏','笔记本',()=>notes());
-    const launch=button('打开 SpeakNatural，已有服务时复用当前版本','打开软件 ↗',()=>openApp(launch,'desktop'));
-    button('调整取词和阅读偏好','设置',()=>{
+    button('打开软件、调整划词或关闭浮窗','•••',()=>{
       s.dismiss();showCard();
-      preview.append('阅读设置\n'+({local:'仅本地',follow:'智能',cloud:'仅云端'}[s.mode])+' · 引擎与站点缓存请在 Chrome 扩展图标中调整。\n');
-      action(s.hover?'关闭指向':'开启指向','停留 400 毫秒自动取词',toggleHover);
-      action('关闭','收起设置',s.dismiss);
+      preview.append('阅读工具 · '+({local:'仅本地',follow:'智能',cloud:'仅云端'}[s.mode])+'\n');
+      action('打开软件 ↗','打开 SpeakNatural',b=>openApp(b,'desktop'));
+      action('划词方式','选择选中划词或指向划词',options);
+      action('关闭浮窗','关闭浮窗并移除译文',end);
     });
-    button('结束翻译并移除译文','×',end);
     root.append(box);
     document.body.append(panel);
     place();
@@ -670,7 +756,7 @@
   function toggle(s, resume = false) {
     if (!samePage(s)) return end();
     s.dismiss();
-    s.paused = !(resume || s.error || s.paused);
+    s.paused = !(resume || s.paused);
     s.error = '';
     // 暂停时不再提交新批次，保留本页授权和已发出的响应。
     for (const {host,display} of s.rendered.values()) host.style.setProperty('display',s.paused?'none':display,'important');
@@ -679,13 +765,13 @@
   }
   function schedule() {
     const s = session;
-    if (!s || s.busy || s.error || document.hidden) return;
-    if (s.queued && samePage(s)) {
-      const next = s.queued;
+    if (!s || s.busy || document.hidden) return;
+    if ((s.queued||s.backlog.length) && samePage(s)) {
+      const next = s.queued||s.backlog.shift();
       s.queued = null;
       return submit(s,[next.text],[],next);
     }
-    if (s.timer || s.paused) return;
+    if (s.timer || s.paused || s.error) return;
     s.timer = setTimeout(() => {
       s.timer = null;
       if (session === s && !s.paused && !document.hidden) scan(s);
@@ -708,7 +794,7 @@
   }
   function scan(s) {
     if (!samePage(s)) return end();
-    if (s.scrollTimer) return;
+    if (s.busy || s.scrollTimer) return;
     const texts = [], candidates = [];
     for (const node of s.visible) {
       if (!node.isConnected || s.rendered.has(node) || !candidate(s,node) ||
@@ -760,6 +846,13 @@
         void chrome.runtime.lastError;
         if (session !== s || s.port !== port) return;
         s.port = null;
+        const failed=s.activeSelection;
+        s.activeSelection=null;
+        if(failed){
+          failed.problem='查询连接中断，请重试';
+          failed.failed?.(failed.problem);
+          if(s.selection===failed)failed.display();
+        }
         if (s.busy) {
           s.busy = false;
           s.error = '翻译连接已断开';
@@ -776,15 +869,20 @@
         s.activeSelection = null;
         if (selected) {
           s.source = r.source || s.source;
-          if (s.selection === selected) {
-            const value = r.translations?.[0];
-            selected.meaning = value || '';
-            if(value) selected.display();
-            else selected.line.textContent=r.error||'没有译文，请重新划选';
-            if (value) {
-              s.lookups.set(selected.text,value);
-              if (s.lookups.size > 100) s.lookups.delete(s.lookups.keys().next().value);
-            }
+          const value=r.translations?.[0];
+          if(value && value.split('\n').filter(x=>x.trim()).length>=3){
+            selected.meaning=value;
+            s.lookups.set(selected.key,value);
+            if (s.lookups.size > 100) s.lookups.delete(s.lookups.keys().next().value);
+            selected.persist?.();
+          }else{
+            selected.meaning ||= value||'';
+            selected.problem=r.error||'未获得完整解释，请重试。';
+            selected.failed?.(selected.problem);
+          }
+          if(s.selection===selected){
+            selected.display();
+            if(!selected.meaning)selected.line.textContent=selected.problem;
           }
           report(s);
           schedule();
@@ -797,8 +895,9 @@
             return;
           }
 
-          s.error = r.error || '译文不完整';
+          if(!s.paused)s.error = r.error || '译文不完整';
           report(s);
+          schedule();
           return;
         }
         s.source = r.source;
@@ -808,7 +907,7 @@
       });
     }
     s.pending = texts;
-    s.port.postMessage({texts,navigation,lookup:!!selection,mode:s.mode,cloudBlocked:!!s.cloudBlocked});
+    s.port.postMessage({texts,navigation,lookup:!!selection,context:selection?.sentence,mode:s.mode,cloudBlocked:!!s.cloudBlocked});
   }
   function start(mode,paused=false) {
     if (session?.mode === mode && samePage(session)) {
@@ -816,7 +915,7 @@
     }
     const cloudBlocked = session?.cloudBlocked;
     end();
-    const s = session = {mode,paused,batches:0,hits:0,cloudBlocked,url:location.href,rendered:new Map(),lookups:new Map(),cache:new Map(),events:new AbortController()};
+    const s = session = {mode,paused,backlog:[],batches:0,hits:0,cloudBlocked,url:location.href,rendered:new Map(),lookups:new Map(),cache:new Map(),events:new AbortController()};
     controls(s);
     const opt = {passive:true,signal:s.events.signal};
     for (const type of ['resize','visibilitychange']) window.addEventListener(type,schedule,{...opt,capture:true});
@@ -838,7 +937,10 @@
     if (action === 'tools' && !session) start(mode,true);
     if (action === 'go') start(mode);
     if (action === 'stop') end();
-    if (action === 'toggle' && session) toggle(session);
+    if (action === 'toggle' && session) {
+      if(mode && mode!==session.mode) start(mode,true);
+      else toggle(session);
+    }
     const s = session;
     reply(s ? {mode:s.mode,batches:s.batches,hits:s.hits,pick:s.pick,paused:s.paused,error:s.error,message:[s.message,s.source].filter(Boolean).join(' · ')} : null);
   });

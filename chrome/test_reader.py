@@ -36,7 +36,7 @@ class ReaderPageTests(unittest.TestCase):
           };
           window.chrome = {runtime:{id:'test',sendMessage:async ({note})=>{
             notes.push(note);
-            if(note.type==='recent')return {ok:true,items:[],total:0,today:0};
+            if(note.type==='recent')return {ok:true,items:window.oldNotes||[],total:0,today:0};
             if(note.type==='saved')return {ok:true,saved:!!window.preSaved};
             return {ok:true,added:true,pageCount:1,today:1};
           },onMessage:{addListener(f){window.action=f}},
@@ -45,7 +45,7 @@ class ReaderPageTests(unittest.TestCase):
               return {onDisconnect:{addListener(){}}, onMessage:{addListener(f){reply=f}},
                 disconnect(){}, postMessage(m){
                   batches.push(m.texts); sent.push(...m.texts);
-                  setTimeout(()=>reply({translations:m.texts.map(t=>'示例译文'),source:'测试'}),window.delay || 5);
+                  setTimeout(()=>reply({translations:m.texts.map(t=>m.lookup?'示例译文\\n搭配 · hold on\\n例句 · Hold on.\\n用法 · 口语':'示例译文'),source:'测试'}),window.delay || 5);
                 }};
             }},storage:{local:{async get(){return {}},set(){}}}};
         }""")
@@ -153,13 +153,13 @@ class ReaderPageTests(unittest.TestCase):
         click('Save')
         p.wait_for_function("toolbox.textContent.includes('Saved')")
         self.assertEqual(p.evaluate("notes.at(-1).sentence"),'Repeated text')
-        click('原文')
+        click('')
         p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<p id="new">Unique wording here</p>')""")
         p.locator('#new').dblclick(position={'x':15,'y':8})
         p.wait_for_function("sent.includes('Unique') && toolbox.textContent.includes('示例译文')")
         self.assertFalse(p.evaluate("sent.includes('Unique wording here')"))
-        click('退出划词')
-        click('双语')
+        click('划词')
+        click('')
         p.wait_for_selector('#new > span')
 
     def tool(self,label):
@@ -194,15 +194,66 @@ class ReaderPageTests(unittest.TestCase):
         self.tool('划词')
         p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<button id="locked" style="user-select:none">Apply now</button>')""")
         p.wait_for_selector('#locked > span')
-        p.hover('#locked')
+        p.hover('#locked',position={'x':12,'y':9})
         p.keyboard.down('Shift')
-        p.wait_for_function("notes.some(n=>n.text==='Apply now')")
+        p.wait_for_function("notes.some(n=>n.text==='Apply' && n.sentence==='Apply now')")
         p.keyboard.up('Shift')
         self.assertFalse(p.evaluate("notes.some(n=>n.type!=='saved')"))
         self.tool('笔记本')
         p.wait_for_function("toolbox.textContent.includes('暂无收录')")
         self.tool('今日')
         self.assertEqual(p.evaluate('notes.at(-1).filter'),'today')
+
+    def test_hover_word_and_close(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        self.tool('⌄')
+        self.tool('指向划词')
+        p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<a style="user-select:none;font-size:20px" id="link">Please lay out your plan</a>')""")
+        p.wait_for_selector('#link > span')
+        p.hover('#link',position={'x':60,'y':9})
+        p.wait_for_function("notes.some(n=>n.text==='lay')")
+        self.assertIn('原文搭配lay out',p.evaluate('toolbox.textContent'))
+        p.wait_for_function("toolbox.querySelector('strong').parentElement.hidden")
+        self.assertFalse(p.evaluate("sent.includes('lay')"))
+
+    def test_old_note_details(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate("window.oldNotes=[{title:'hold on',meaning:'稍等',sentence:'Please hold on.',day:'2026-12-31'}]")
+        self.tool('笔记本')
+        p.wait_for_function("!!toolbox.querySelector('details')")
+        p.evaluate("toolbox.querySelector('details').open=true")
+        self.tool('补充解释')
+        p.wait_for_function("notes.some(n=>n.type==='enrich' && n.sentence==='Please hold on.')")
+        self.assertIn('用法 · 口语',p.evaluate("toolbox.querySelector('details').innerText"))
+        self.assertEqual(p.evaluate("getComputedStyle(toolbox.querySelector('details small')).fontSize"),'10px')
+
+    def test_slow_lookup(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        self.tool('')
+        self.tool('划词')
+        p.evaluate('window.delay=3200')
+        p.locator('p').first.dblclick(position={'x':15,'y':8})
+        p.wait_for_function("toolbox.querySelector('strong').parentElement.innerText.includes('示例译文')")
+        self.assertFalse(p.evaluate("toolbox.querySelector('strong').parentElement.hidden"))
+
+    def test_brief_cache_save(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        self.tool('划词')
+        p.evaluate("""()=>{
+          const node=[...document.querySelectorAll('p')].find(el=>el.firstChild.textContent.trim()==='Repeated text').firstChild;
+          getSelection().setBaseAndExtent(node,0,node,13);
+          window.delay=220;
+        }""")
+        p.keyboard.up('ArrowRight')
+        p.wait_for_function("toolbox.textContent.includes('示例译文')")
+        self.tool('更多解释')
+        self.tool('Save')
+        p.wait_for_function("notes.some(n=>n.type==='enrich' && n.meaning.includes('例句 · Hold on.'))")
+        self.assertEqual(p.evaluate("sent.filter(x=>x==='Repeated text').length"),2)
 
     def test_owl_and_more(self):
         p=self.page
@@ -212,12 +263,14 @@ class ReaderPageTests(unittest.TestCase):
         p.locator('p').first.dblclick(position={'x':15,'y':8})
         self.tool('更多解释')
         p.wait_for_function("sent.includes('Repeated') && toolbox.textContent.includes('示例译文')")
+        self.assertIn('例句 · Hold on.',p.evaluate('toolbox.textContent'))
         self.tool('收起')
         self.tool('更多解释')
         p.wait_for_timeout(480)
         self.assertEqual(p.evaluate("sent.filter(x=>x==='Repeated').length"),1)
         self.assertNotEqual(start,p.evaluate("toolbox.querySelector('canvas').toDataURL()"))
         self.assertFalse(p.evaluate("notes.some(n=>n.type==='append'||n.type==='save')"))
+        self.tool('•••')
         self.tool('打开软件 ↗')
         self.assertEqual(p.evaluate("notes.at(-1).type"),'desktop')
 
@@ -252,7 +305,7 @@ class ReaderPageTests(unittest.TestCase):
           return [r.x+r.width/2,r.y+r.height/2];
         }""")
         p.mouse.click(*pos)
-        p.wait_for_function("notes.at(-1)?.type==='save'")
+        p.wait_for_function("notes.some(n=>n.type==='save')")
         self.assertEqual(p.evaluate('notes.at(-1).sentence'),'Please hold on.')
 
     def test_learning_center(self):
@@ -302,7 +355,8 @@ class ReaderPageTests(unittest.TestCase):
         p.wait_for_selector('#go:enabled')
         self.assertTrue(p.locator('#cloud').is_disabled())
         self.assertEqual(p.locator('#local').get_attribute('aria-pressed'),'true')
-        self.assertNotIn('划词',p.locator('body').inner_text())
+        self.assertNotIn('划词',''.join(p.locator('button').all_text_contents()))
+        self.assertEqual(p.locator('#go').inner_text(),'全文翻译')
 
     def test_site_cache(self):
         p = self.page

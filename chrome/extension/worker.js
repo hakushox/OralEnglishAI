@@ -38,7 +38,7 @@ function noteRequest(data,reply) {
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if (m.note && s.id===chrome.runtime.id && s.tab && s.frameId===0 && /^https?:/.test(s.url) &&
-      ['saved','save','append','recent','open','desktop'].includes(m.note.type)) {
+      ['saved','save','enrich','append','recent','open','desktop'].includes(m.note.type)) {
     const data={...m.note,url:s.url.split(/[?#]/)[0]};
     if (data.type==='open'||data.type==='desktop') {
       chrome.runtime.sendNativeMessage(host,{type:data.type}).then(async r=>{
@@ -136,7 +136,7 @@ chrome.runtime.onConnect.addListener(client => {
         if (!hold) timer = setTimeout(close, 20000);
       });
     }
-    channel.postMessage({texts,lookup:!!request.lookup,mode:request.mode,cloudBlocked:request.cloudBlocked});
+    channel.postMessage({texts,lookup:!!request.lookup,context:request.context,mode:request.mode,cloudBlocked:request.cloudBlocked});
     timer = setTimeout(() => {
       close();
       busy = false;

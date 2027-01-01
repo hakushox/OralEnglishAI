@@ -88,14 +88,13 @@ function owl(k,t,small){
  icon.width=icon.height=96;
  icon.style.cssText='width:34px;height:34px;pointer-events:none';
  const motion=matchMedia('(prefers-reduced-motion: reduce)');
- let last=performance.now(), start=last, state=0, timer, reading=0;
+ let last=performance.now(), start=last, state=0, timer;
  const opt={signal:s.events.signal,passive:true};
  function draw(){
    clearTimeout(timer);
    if(document.hidden || s.events.signal.aborted) return;
    const now=performance.now();
-   const next=grip.matches(':hover') || motion.matches ? 0 :
-     now-last>50000 ? 2 : now<reading ? 1 : 0;
+   const next=motion.matches ? 0 : (!s.paused||s.pick) ? 1 : now-last>50000 ? 2 : 0;
    if(next!==state){state=next;start=now;}
    c.setTransform(.48,0,0,.48,48,46);
    c.clearRect(-100,-100,200,200);
@@ -105,8 +104,8 @@ function owl(k,t,small){
  function awake(){last=performance.now();}
  window.addEventListener('pointermove',awake,opt);
  window.addEventListener('keydown',awake,opt);
- window.addEventListener('scroll',()=>{awake();reading=last+12000;},opt);
- grip.addEventListener('pointerenter',()=>{awake();reading=0;start=last;draw();},opt);
+ window.addEventListener('scroll',awake,opt);
+ grip.addEventListener('pointerenter',()=>{awake();draw();},opt);
  document.addEventListener('visibilitychange',draw,opt);
  motion.addEventListener('change',draw,opt);
  s.events.signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});

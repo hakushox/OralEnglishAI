@@ -8,8 +8,10 @@ function select(value) {
     : !policy?.cloud ? '仅使用本机 Ollama。' + $('#cloud').title
     : mode === 'cloud' || !policy.localFallback ? '附近英文将发送至已启用的云端，失败时停止。'
     : '按桌面端策略翻译，附近英文可能发送至已启用的云端。敏感页面请选择仅本地。';
-  $('#go').textContent = !status ? '全页翻译 ↓' :
-    (mode === 'follow' && !policy?.cloud ? 'local' : mode) !== status.mode ? '按新设置重新翻译' : status.error ? '重试翻译' : '继续双语阅读';
+  const active=status&&!status.paused;
+  $('#go').textContent=active?'结束翻译':'全文翻译';
+  $('#go').title=active?'移除译文，保留浮窗和划词':'翻译网页，滚动时继续处理新内容';
+
 }
 async function send(action) {
   const effective = mode === 'follow' && !policy?.cloud ? 'local' : mode;
@@ -37,7 +39,7 @@ async function init() {
   $('#tools').disabled = false;
   $('#tools').hidden = !!status;
   $('footer').hidden = !status;
-  $('#toggle').textContent = status?.paused ? '显示双语' : '只看原文';
+
   $('#info').textContent = status?.message || '按需翻译，跳过表单、编辑区和代码。';
 }
 for (const el of document.querySelectorAll('button')) {
@@ -47,7 +49,7 @@ for (const el of document.querySelectorAll('button')) {
     if (['local','follow','cloud'].includes(el.id)) return select(el.id);
     try {
       if (el.id === 'go' || el.id === 'tools') await chrome.storage.local.set({mode});
-      await send(el.id);
+      await send(el.id==='go'&&status&&!status.paused?'toggle':el.id);
       window.close();
     } catch { $('#info').textContent = '页面已变化，请刷新后再试。'; }
   };

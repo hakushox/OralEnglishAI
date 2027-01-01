@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
-<title>SpeakNatural 双语阅读</title>
+<title>SpeakNatural 网页阅读</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;width:352px;padding:19px;background:#141615;color:#faf6e9;font:14px/1.6 system-ui}
@@ -21,7 +21,7 @@ footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
 [hidden]{display:none!important}
 #info{font-size:12px;margin-top:12px;color:#d9ceaf;overflow-wrap:anywhere}
 </style>
-<header><img src="owl.png" alt=""><strong>SpeakNatural</strong><small>双语阅读</small></header>
+<header><img src="owl.png" alt=""><strong>SpeakNatural</strong><small>网页阅读</small></header>
 <h2>翻译引擎</h2>
 <section>
 <button id="follow" data-tip="按桌面端允许的模型顺序翻译">智能</button>
@@ -29,18 +29,17 @@ footer{margin-top:10px}footer button{font-size:13px;border:1px solid #444740}
 <button id="local" data-tip="只用本机 Ollama 翻译">仅本地</button>
 </section>
 <p id="notice"></p>
-<button id="go" data-tip="只翻译当前标签页可见的英文，向下阅读时继续翻译">全页翻译 ↓</button>
+<button id="go" data-tip="只翻译当前标签页可见的英文，向下阅读时继续翻译">全文翻译</button>
 <button id="tools" style="width:100%;margin-top:6px" data-tip="显示页面上的猫头鹰，保持原文，暂不发起翻译" disabled>只打开浮窗</button>
 <footer hidden>
-<button id="toggle" data-tip="暂时隐藏或显示译文，保留本页缓存">只看原文</button>
-<button id="stop" data-tip="停止请求，移除译文并清空本页缓存">结束翻译</button>
+<button id="stop" data-tip="停止请求，移除译文并清空本页缓存">关闭浮窗</button>
 </footer>
 <details style="margin-top:12px;font-size:12px;color:#ccc"><summary>用量与缓存</summary>
 <div id="stats"></div>
 <label><input type="checkbox" id="reuse">记住本站导航短译文 7 天</label>
 <div>仅保存在此设备，取消勾选清除此站缓存。</div>
 </details>
-<div style="font-size:12px;color:#bebeb4">首次点 Save 收录，之后主动查阅已收录词会自动保存新例句和来源。按住 Shift 指向链接可取词。</div>
+<div style="font-size:12px;color:#bebeb4">首次点 Save 收录，之后主动查阅已收录词会自动保存新例句和来源。划词解释会将选词和原句提交给当前引擎。</div>
 <div id="info" role="status"></div>
 <script src="popup.js"></script>
 </html>
