@@ -35,7 +35,10 @@ class ReaderPageTests(unittest.TestCase):
             return root;
           };
           window.chrome = {runtime:{id:'test',sendMessage:async ({note})=>{
-            notes.push(note);return {count:1,ok:true,added:true,pageCount:1,today:1};
+            notes.push(note);
+            if(note.type==='recent')return {ok:true,items:[],total:0,today:0};
+            if(note.type==='saved')return {ok:true,saved:!!window.preSaved};
+            return {ok:true,added:true,pageCount:1,today:1};
           },onMessage:{addListener(f){window.action=f}},
             connect(){
               let reply;
@@ -46,6 +49,7 @@ class ReaderPageTests(unittest.TestCase):
                 }};
             }},storage:{local:{async get(){return {}},set(){}}}};
         }""")
+        page.evaluate((Path(__file__).parent/'extension'/'owl.js').read_text(encoding='utf8'))
         page.evaluate((Path(__file__).parent/'extension'/'reader.js').read_text(encoding='utf8'))
         self.start('full')
 
@@ -157,6 +161,65 @@ class ReaderPageTests(unittest.TestCase):
         click('退出划词')
         click('双语')
         p.wait_for_selector('#new > span')
+
+    def tool(self,label):
+        p=self.page
+        pos=p.evaluate("""label=>{
+          const b=[...toolbox.querySelectorAll('button')].find(b=>b.textContent===label);
+          const r=b.getBoundingClientRect();
+          return [r.x+r.width/2,r.y+r.height/2];
+        }""",label)
+        p.mouse.click(*pos)
+
+    def test_saved_context_and_highlight(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate('window.preSaved=true')
+        self.tool('划词')
+        p.locator('p').first.dblclick(position={'x':15,'y':8})
+        p.wait_for_function("toolbox.textContent.includes('Saved')")
+        self.assertEqual(p.evaluate("[...CSS.highlights.get('sn-context')][0].toString()"),'Repeated text')
+        self.assertEqual(p.evaluate("[...CSS.highlights.get('sn-term')][0].toString()"),'Repeated')
+        self.assertFalse(p.evaluate("!!toolbox.querySelector('select')"))
+        p.mouse.click(400,450)
+        p.wait_for_timeout(1200)
+        self.assertFalse(p.evaluate("notes.some(n=>n.type!=='saved')"))
+        p.locator('p').first.dblclick(position={'x':15,'y':8})
+        p.wait_for_function("notes.some(n=>n.type==='append')")
+        self.assertFalse(p.evaluate("sent.includes('Repeated')"))
+
+    def test_button_hover_and_notes(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        self.tool('划词')
+        p.evaluate("""document.body.insertAdjacentHTML('afterbegin','<button id="locked" style="user-select:none">Apply now</button>')""")
+        p.wait_for_selector('#locked > span')
+        p.hover('#locked')
+        p.keyboard.down('Shift')
+        p.wait_for_function("notes.some(n=>n.text==='Apply now')")
+        p.keyboard.up('Shift')
+        self.assertFalse(p.evaluate("notes.some(n=>n.type!=='saved')"))
+        self.tool('笔记本')
+        p.wait_for_function("toolbox.textContent.includes('暂无收录')")
+        self.tool('今日')
+        self.assertEqual(p.evaluate('notes.at(-1).filter'),'today')
+
+    def test_owl_and_more(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        start=p.evaluate("toolbox.querySelector('canvas').toDataURL()")
+        self.tool('划词')
+        p.locator('p').first.dblclick(position={'x':15,'y':8})
+        self.tool('更多解释')
+        p.wait_for_function("sent.includes('Repeated') && toolbox.textContent.includes('示例译文')")
+        self.tool('收起')
+        self.tool('更多解释')
+        p.wait_for_timeout(480)
+        self.assertEqual(p.evaluate("sent.filter(x=>x==='Repeated').length"),1)
+        self.assertNotEqual(start,p.evaluate("toolbox.querySelector('canvas').toDataURL()"))
+        self.assertFalse(p.evaluate("notes.some(n=>n.type==='append'||n.type==='save')"))
+        self.tool('打开软件 ↗')
+        self.assertEqual(p.evaluate("notes.at(-1).type"),'desktop')
 
     def test_partial_word_and_phrase(self):
         p=self.page

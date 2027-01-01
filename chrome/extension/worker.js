@@ -12,7 +12,7 @@ function update(task) {
   writes = writes.then(task).catch(()=>{});
   return writes;
 }
-// 查询计数与收藏走独立的短连接，避免等待网页翻译或每次划词都启动 Python。
+// 收录状态和笔记走独立的短连接，避免等待网页翻译或每次划词都启动 Python。
 let notesPort, notesIdle;
 const waiting=[];
 function noteRequest(data,reply) {
@@ -38,8 +38,15 @@ function noteRequest(data,reply) {
 }
 chrome.runtime.onMessage.addListener((m,s,reply)=>{
   if (m.note && s.id===chrome.runtime.id && s.tab && s.frameId===0 && /^https?:/.test(s.url) &&
-      ['seen','save'].includes(m.note.type)) {
-    noteRequest({...m.note,url:s.url.split(/[?#]/)[0]},reply);
+      ['saved','save','append','recent','open','desktop'].includes(m.note.type)) {
+    const data={...m.note,url:s.url.split(/[?#]/)[0]};
+    if (data.type==='open'||data.type==='desktop') {
+      chrome.runtime.sendNativeMessage(host,{type:data.type}).then(async r=>{
+        if (Number.isInteger(r.port) && r.port>0 && r.port<65536)
+          await chrome.tabs.create({url:'http://127.0.0.1:'+r.port+(data.type==='open'?'/#learning':'/')});
+        reply(r);
+      }).catch(()=>reply({error:'未能打开学习中心'}));
+    } else noteRequest(data,reply);
     return true;
   }
   if (s.url !== chrome.runtime.getURL('popup.html') || !/^navigation:https?:/.test(m.cacheSite)) return;

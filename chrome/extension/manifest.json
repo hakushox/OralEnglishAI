@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SpeakNatural · 双语阅读",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "按需翻译当前页面的英文正文，对照原文阅读。通过 SpeakNatural 在本机调用模型。",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAvR1VCf8i+P9/sNfgMCdTB6LzVpwSVpclRKHg7vYGqhsYEfg+qbKjlDbuBAvHPW6XtTtRNIOtWfWCY2a/CtJYnsH1BAkUhuJz5/vr/6CJvaTbCLd23C2uNdAhMLzkbmrk3jaFwQpFSOMYUP2XeSemaDWvIdyodJCkxoLw7sPtmMcxRiLrew/8ZOqmh7F7rmk2f50RgIdh8snNc+QuLqOJ7vqtMYAL5ZBEemAIlByCxnk+3xEoCCuv2Io8xP7AcIWVUomVI7oLBiH3F/Ok/CEU7xO8wf8NCVBqLIzNBnEEx2BMAmMr0olwWZGJb88Z7iiJqpKcnX/g/kUkvAZBb7Q2twIDAQAB",
   "icons": {"128": "owl.png"},

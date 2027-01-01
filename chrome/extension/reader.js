@@ -204,7 +204,7 @@
     session.rendered.set(node,{host,text,label,result,display:compact?'inline':'block'});
   }
   function report(s) {
-    s.message = s.error || (s.pick ? '划选英文' : s.paused ? '原文模式' : s.busy ? '正在翻译…' : s.rendered.size ? (s.cloudBlocked && s.mode === 'follow' ? '未授权 · 已用本地' : '双语阅读') : '附近暂无英文内容');
+    s.message = s.error || (s.busy ? '翻译中' : s.paused ? '原文模式' : s.cloudBlocked ? '本地翻译' : '双语阅读');
     s.label.textContent = s.message;
     s.label.title = s.source || '';
     if (s.error) s.reveal();
@@ -212,6 +212,7 @@
     s.pickButton.style.background = s.pick ? '#604922' : '#34332d';
     s.pickButton.textContent = s.pick ? '退出划词' : '划词';
     s.pickButton.setAttribute('aria-pressed', String(!!s.pick));
+    s.place();
   }
   function controls(s) {
     const panel = s.panel = element();
@@ -237,16 +238,34 @@
       .folded:not(:hover):not(:focus-within) > :not(:first-child) {display:none}
       .folded:not(:hover):not(:focus-within) {opacity:.86}
       button:hover {filter:brightness(1.35)}
+      button[aria-pressed=true]{outline:1px solid #efc474;background:#604922!important}
+      button:disabled{cursor:default!important;opacity:.7}
+      .rail{max-height:92vh;overflow:auto;scrollbar-width:none}
+      .rail span{width:72px;overflow-wrap:anywhere;font-size:11px;text-align:center}
+      .rail button:not(:first-child){width:100%}
+      .rail.folded:not(:hover):not(:focus-within){border-radius:50%}
+
     `;
+    box.className='rail';
     root.append(style);
     function place() {
       const side = dock.right ? 'right' : 'left';
       panel.style.setProperty(dock.right ? 'left':'right','auto','important');
       panel.style.setProperty(side,'3px','important');
-      panel.style.setProperty('top',Math.max(0,Math.min(innerHeight - box.offsetHeight,
-        innerHeight*dock.ratio - box.offsetHeight/2))+'px','important');
-      box.style.flexDirection = dock.right ? 'row-reverse':'row';
+      box.style.flexDirection = dock.ratio>.5 ? 'column-reverse':'column';
+      const anchor=innerHeight*dock.ratio;
+      const top=Math.max(0,Math.min(innerHeight-box.offsetHeight,
+        dock.ratio>.5 ? anchor-box.offsetHeight+24 : anchor-24));
+      panel.style.setProperty('top',top+'px','important');
+      if(s.preview){
+        s.preview.style[dock.right?'left':'right']='auto';
+        s.preview.style[dock.right?'right':'left']='calc(100% + 4px)';
+        s.preview.style.width='min(300px,calc(100vw - '+(box.offsetWidth+44)+'px))';
+        s.preview.style[dock.ratio>.5?'top':'bottom']='auto';
+        s.preview.style[dock.ratio>.5?'bottom':'top']='0';
+      }
     }
+    s.place=()=>{ if (!drag) place(); };
     function foldLater() {
       clearTimeout(timer);
       timer = setTimeout(()=>{
@@ -264,27 +283,10 @@
     const grip = button('拖动猫头鹰调整位置，松开后贴边','',s.reveal);
     grip.style.cssText = 'border:none;padding:0;background:none;cursor:grab;touch-action:none;display:flex;';
     grip.setAttribute('aria-label','展开阅读工具');
-    const icon = document.createElement('img');
-    icon.width = icon.height = 29;
-    icon.draggable = false;
-    icon.style.borderRadius = '50%';
+    const icon = document.createElement('canvas');
     grip.append(icon);
     box.prepend(grip);
-    // 内嵌项目猫头鹰，避免给网页授予扩展资源访问权。
-    icon.src = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="74 638 556 556">
-  <path fill="#de421c" d="M174 778 242 786Q303 710 388 704Q396 675 416 643L443 708C510 740 540 822 501 894C575 1004 557 1178 436 1178H287C169 1178 134 1012 216 927Q193 884 208 841Q189 817 174 778Z"/>
-  <path fill="#a41a15" d="M216 927C310 997 235 1070 218 1147C156 1094 157 997 216 927ZM517 921C431 979 475 1056 510 1144C565 1088 555 984 517 921Z"/>
-  <path fill="#ffd29d" d="M361 802C364 739 431 699 477 746C518 788 515 855 464 888Q427 910 413 934C374 903 325 971 266 942C221 920 209 852 239 815C268 780 319 777 361 802Z"/>
-  <g fill="#fff6e3">
-    <ellipse cx="313" cy="866" rx="58" ry="55"/>
-    <ellipse cx="431" cy="802" rx="54" ry="53"/>
-  </g>
-  <g fill="#211f25">
-    <circle cx="342" cy="849" r="25.5"/>
-    <circle cx="455" cy="783" r="25"/>
-  </g>
-  <path fill="#551333" d="M392 857 417 877 414 915 387 888Z"/>
-</svg>`);
+    globalThis.mountReadingOwl(icon,grip,s);
     grip.onpointerdown = e => {
       if (!e.isTrusted || e.button !== 0) return;
       moved = false;
@@ -321,35 +323,58 @@
     preview.style.cssText = 'position:absolute;width:min(300px,78vw);background:#191d1b;color:#faf5e9;padding:12px 15px;border:1px solid #ffffff30;border-radius:14px;box-shadow:0 6px 22px #0003;font:15px/1.6 system-ui;overflow:auto;overflow-wrap:anywhere;max-height:38vh';
     preview.hidden = true;
     root.append(preview);
-    let highlight, dismissTimer;
-    s.dismiss = ()=>{
-      clearTimeout(dismissTimer);
-      if (highlight) highlight.style.background = '';
-      highlight = null;
-      s.selection = s.queued = null;
-      preview.hidden = true;
+    const opt={signal:s.events.signal,passive:true};
+    window.speechSynthesis?.getVoices();
+    let dismissTimer,autoTimer,hoverTimer,hoverTarget,hoverText,pointed;
+    const sheet=new CSSStyleSheet();
+    sheet.replaceSync('::highlight(sn-context){background:rgba(235,177,55,.24)}::highlight(sn-term){background:#ffcf69;color:#251900}');
+    document.adoptedStyleSheets=[...document.adoptedStyleSheets,sheet];
+    const clearMark=()=>{
+      CSS.highlights?.delete('sn-context');
+      CSS.highlights?.delete('sn-term');
     };
-    const hideLater = ()=>{
+    s.events.signal.addEventListener('abort',()=>{
+      clearTimeout(hoverTimer);
+      document.adoptedStyleSheets=document.adoptedStyleSheets.filter(x=>x!==sheet);
+    },{once:true});
+    s.dismiss=()=>{
       clearTimeout(dismissTimer);
-      dismissTimer=setTimeout(()=>{ if (!preview.matches(':hover,:focus-within')) s.dismiss(); },3000);
+      clearTimeout(autoTimer);
+      clearMark();
+      s.selection=s.queued=null;
+      preview.hidden=true;
+    };
+    function showCard(){
+      preview.replaceChildren();
+      preview.hidden=false;
+      place();
+    }
+    const hideLater=()=>{
+      clearTimeout(dismissTimer);
+      dismissTimer=setTimeout(()=>{if (!preview.matches(':hover,:focus-within')) s.dismiss();},3000);
     };
     preview.onpointerenter=()=>clearTimeout(dismissTimer);
-    preview.onpointerleave=()=>{ if (s.selection?.saved) hideLater(); };
+    preview.onpointerleave=()=>{if(s.selection?.saved) hideLater();};
     preview.onfocusout=preview.onpointerleave;
     preview.style.whiteSpace='pre-line';
-    s.pickButton = button('双语时定位对应译段，原文时划选英文查义','划词',()=>{
+    const send=async note=>{
+      try{return await chrome.runtime.sendMessage({note});}catch{return null;}
+    };
+    s.pickButton=button('选中英文查看原句，按住 Shift 可指向链接或按钮','划词',()=>{
+      clearTimeout(hoverTimer);
       s.dismiss();
-      s.pick = !s.pick;
+      s.pick=!s.pick;
       report(s);
       place();
     });
-    function action(label,tip,fn) {
+    function action(label,tip,fn){
       const b=document.createElement('button');
       b.textContent=label;
       b.dataset.tip=b.title=tip;
-      b.style.cssText='cursor:pointer;background:#f4cc80;border:0;border-radius:16px;padding:5px 12px;margin:8px 4px 0 0;color:#211a10;font:600 13px system-ui';
-      b.onclick=e=>{b.blur(); if(e.isTrusted) fn(b);};
+      b.style.cssText='cursor:pointer;background:#f4cc80;border:0;border-radius:16px;padding:6px 11px;margin:9px 5px 0 0;color:#211a10;font:600 13px system-ui';
+      b.onclick=e=>{b.blur();if(e.isTrusted) fn(b);};
       preview.append(b);
+      return b;
     }
     function classify(text) {
       if (/^(?:would you|could you|point being|how about|what if)\b/i.test(text)) return '表达';
@@ -357,127 +382,262 @@
       if (/[.!?]$/.test(text) || text.split(/\s+/).length>8) return '语料';
       return /\s/.test(text) ? '短语' : '单词';
     }
-    function choose(raw,text,sentence,item,suggestion) {
+    // 将原文文本节点映射回 Range。仅绘制高亮，不改写网页内容和链接。
+    function context(range,raw) {
+      const first=range.startContainer;
+      const parent=first.nodeType===3?first.parentElement:first;
+      const block=parent.closest('p,li,blockquote,h1,h2,h3,h4,td,button,div,article')||parent;
+      const basic={raw,text:raw,sentence:raw,term:range};
+      if(first.nodeType!==3 || !block.contains(range.endContainer)) return basic;
+      const walk=document.createTreeWalker(block,NodeFilter.SHOW_TEXT);
+      let n,source='',pos=-1;
+      const nodes=[];
+      while((n=walk.nextNode())){
+        const el=n.parentElement;
+        if(el.closest(excluded)||el.isContentEditable||!el.checkVisibility({visibilityProperty:true,opacityProperty:true})) continue;
+        if(n===first) pos=source.length+range.startOffset;
+        nodes.push([source.length,n]);
+        source+=n.data;
+        if(source.length>24000) return basic;
+      }
+      if(pos<0) return basic;
+      while(pos<source.length && /\s/.test(source[pos])) pos++;
+      const point=i=>{
+        const [start,node]=nodes.findLast(([start])=>start<=i);
+        return [node,i-start];
+      };
+      function span(a,b){
+        const r=new Range();
+        r.setStart(...point(a));r.setEnd(...point(b));
+        return r;
+      }
+      const part=new Intl.Segmenter('en',{granularity:'sentence'}).segment(source).containing(pos);
+      if(!part) return basic;
+      const sentence=part.segment.trim().replace(/\s+/g,' ');
+      if(!sentence.includes(raw)||sentence.length>12000) return basic;
+      const result={...basic,sentence,whole:span(part.index,part.index+part.segment.length)};
+      if(/^[a-z]+$/i.test(raw)&&source.startsWith(raw,pos)){
+        const start=pos-(source.slice(0,pos).match(/[a-z'-]+$/i)?.[0].length||0);
+        const end=pos+raw.length+(source.slice(pos+raw.length).match(/^[a-z'-]+/i)?.[0].length||0);
+        result.text=source.slice(start,end);
+        result.term=span(start,end);
+        result.suggestion=source.slice(start).match(/^[a-z]+(?: (?:me|him|her|you|it|them|us))? (?:in to|out of|up|down|onto|on|off|in|out|back|over|away)\b/i)?.[0];
+        if(result.suggestion) result.phrase=span(start,start+result.suggestion.length);
+      }
+      return result;
+    }
+    function mark(info) {
+      if(!CSS.highlights) return;
+      if(info.whole) CSS.highlights.set('sn-context',new Highlight(info.whole));
+      CSS.highlights.set('sn-term',new Highlight(info.term));
+    }
+    async function openApp(b,type='open'){
+      b.disabled=true;
+      const r=await send({type});
+      b.disabled=false;
+      if(!r?.ok) b.textContent='打开失败，请重试';
+    }
+    function choose(info,hover=false){
       s.dismiss();
-      preview.replaceChildren();
-      preview.hidden=false;
-      preview.style[dock.right?'left':'right']='auto';
-      preview.style[dock.right?'right':'left']='0';
-      preview.style[dock.ratio>.5?'top':'bottom']='auto';
-      preview.style[dock.ratio>.5?'bottom':'top']='calc(100% + 8px)';
-      const line=document.createElement('div');
-      const entry=s.selection={text,sentence,line,meaning:s.lookups.get(text) || s.cache.get(text)?.value || ''};
-      const title=document.createElement('strong');
+      const {raw,text,sentence,suggestion}=info;
+      mark(info);
+      showCard();
+      const title=document.createElement('strong'), line=document.createElement('div');
       title.textContent=text;
       title.style.color='#ffda92';
+      const entry=s.selection={text,sentence,line,meaning:s.lookups.get(text)||s.cache.get(text)?.value||''};
       preview.append(title,line);
-      if (!s.paused) {
-        if (item) {
-          highlight=item.label;
-          highlight.style.background='rgba(243,175,49,.38)';
-          if (item.text===text) entry.meaning=item.result.value;
-          if (highlight.style.position==='fixed') line.textContent=item.result.value;
-        } else line.textContent='此处尚无对应译文';
-      } else if (entry.meaning) line.textContent=entry.meaning;
-      else {
-        line.textContent='正在翻译…';
+      const valid=()=>entry===s.selection && samePage(s);
+      const data={text,sentence,kind:info.fragment?'片段':classify(text),page:document.title.slice(0,300)};
+      function display(){
+        line.textContent=entry.expanded?entry.meaning:entry.meaning.split('\n')[0].slice(0,160);
+      }
+      entry.display=display;
+      function lookup(){
+        if(entry.meaning && (entry.meaning.includes('\n')||!entry.expanded||s.lookups.has(text))) return display();
+        if(s.activeSelection===entry || s.queued===entry) return;
+        line.textContent='正在查询…';
         s.queued=entry;
         schedule();
       }
-      const kind=document.createElement('select');
-      kind.style.cssText='background:#343731;color:#fff5da;border:0;padding:5px;border-radius:8px;margin-right:6px';
-      kind.title='调整笔记类型';
-      for (const k of ['单词','短语','表达','句型','语料','片段']) kind.add(new Option(k,k));
-      kind.value=text===raw && suggestion && !suggestion.includes(' ') ? '片段' : classify(text);
-      preview.append(kind);
-      const send=async note=>{
-        try { return await chrome.runtime.sendMessage({note}); } catch { return null; }
-      };
-      const seen=send({type:'seen',text});
-      action('Save','保存到学习中心，包含完整语境和网页来源',async b=>{
+      display();
+      const status=send({type:'saved',text,sentence});
+      const save=action('Save','保存英文原句及来源到学习中心',async b=>{
         b.disabled=true;
-        await seen;
-        const r=await send({type:'save',text,sentence,kind:kind.value,meaning:entry.meaning,
-          page:document.title.slice(0,300)});
-        if (entry!==s.selection) return;
-        if (!r?.ok) { b.disabled=false; b.textContent='重试保存'; return; }
+        const r=await send({...data,type:'save',meaning:entry.meaning});
+        if(!valid()) return;
+        if(!r?.ok){b.disabled=false;b.textContent='重试保存';return;}
         entry.saved=true;
+        b.textContent='✓ Saved';
+        if(!r.added) return;
         const head=document.createElement('small');
         head.style.color='#b8d9bf';
-        head.textContent=(r.added?'✓ Saved':'已收录')+'  ·  本页今日 '+r.pageCount+'  ·  今日 '+r.today+'\n';
-        const detail=entry.detail=document.createElement('div');
-        detail.textContent=[entry.meaning,r.usage?.replace(/[#*_]/g,'').slice(0,120)].filter(Boolean).join('\n');
+        head.textContent='今日 '+r.today+' 条 · 本页今日 '+r.pageCount+' 条\n';
+        preview.prepend(head);
+        entry.expanded=true;
+        entry.meaning ||= r.usage?.replace(/[#*_]/g,'').slice(0,120)||'';
+        display();
+        const detail=document.createElement('div');
         const pos=sentence.indexOf(text);
-        if (sentence!==text && pos>=0) {
-          const mark=document.createElement('strong');
-          mark.style.color='#ffda92';
-          mark.textContent=text;
-          detail.append('\n'+sentence.slice(0,pos),mark,sentence.slice(pos+text.length));
+        if(sentence!==text&&pos>=0){
+          const bold=document.createElement('strong');
+          bold.style.color='#ffda92';
+          bold.textContent=text;
+          detail.append(sentence.slice(0,pos),bold,sentence.slice(pos+text.length));
+          line.after(detail);
         }
-        preview.replaceChildren(head,title,detail);
-        if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-          icon.animate([{transform:'rotate(0)'},{transform:'rotate(-18deg) translateY(-3px)'},{transform:'rotate(0)'}],{duration:480});
+        if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          icon.animate([{transform:'translateY(0)'},{transform:'translateY(-4px)'},{transform:'translateY(0)'}],{duration:390});
         const today=new Date().toDateString();
-        const {reminded}=await chrome.storage.local.get('reminded');
-        if (entry!==s.selection) return;
-        if (reminded!==today && (r.today>=10 || r.previous)) {
-          const hint=document.createElement('div');
-          hint.style.cssText='margin-top:8px;padding:7px;border-radius:10px;background:#353931;font-size:13px';
-          hint.textContent=r.today>=10?'今日已收录 '+r.today+' 条，有空去学习中心练一轮吧。':'这个表达见过了，已加入情境复习。';
-          preview.append(hint);
+        if(r.today>=10 && (await chrome.storage.local.get('reminded')).reminded!==today && valid()){
+          preview.append('\n今天已收录 '+r.today+' 条，有空去学习中心练一轮吧。');
           chrome.storage.local.set({reminded:today});
         }
-        hideLater();
+        if(valid()) hideLater();
       });
-      if (text!==raw) action('保留原选区','撤销自动补全',()=>choose(raw,raw,sentence,item,text));
-      else if (suggestion) action(suggestion,'改为收录完整表达',()=>choose(raw,suggestion,sentence,item));
-      seen.then(r=>{
-        if (entry===s.selection && !entry.saved && r?.count>1) {
-          const count=document.createElement('small');
-          count.textContent='  查过 '+(r.count-1)+' 次';
-          title.after(count);
+      const append=async()=>{
+        const r=await status;
+        if(!valid()||!r?.saved||r.known||entry.appending||sentence===text||document.hidden||
+            !info.term.startContainer.isConnected) return;
+        entry.appending=true;
+        const result=await send({...data,type:'append',meaning:entry.meaning});
+        if(valid() && result?.added) save.textContent='✓ 已补充例句';
+        if(valid() && !result?.ok) { save.disabled=false;save.textContent='重试保存'; }
+      };
+      status.then(r=>{
+        if(!valid()||entry.saved) return;
+        if(r?.saved){
+          save.textContent='✓ Saved';save.disabled=true;
+          if(!entry.meaning && r.meaning){entry.meaning=r.meaning;display();}
         }
+        if(s.paused && !entry.meaning) lookup();
       });
+      if(!hover && !info.fragment) autoTimer=setTimeout(append,1100);
+      action('更多解释','查看搭配、例句和使用场景，缺少时使用当前引擎查询',async b=>{
+        clearTimeout(dismissTimer);
+        entry.expanded=!entry.expanded;
+        b.textContent=entry.expanded?'收起':'更多解释';
+        await status;
+        if(!valid())return;
+        if(entry.expanded){append();lookup();}else display();
+      });
+      if(text.length<300 && 'speechSynthesis' in window){
+        action('朗读','用设备上的英语语音朗读',b=>{
+          const synth=window.speechSynthesis;
+          const voice=synth.getVoices().find(v=>v.localService&&/^en[-_]/i.test(v.lang));
+          if(!voice){b.textContent='暂无本地英语语音';return;}
+          const speech=new SpeechSynthesisUtterance(text);
+          speech.voice=voice;speech.lang=voice.lang;
+          synth.speak(speech);
+        });
+      }
+      if(text!==raw) action('保留原选区','撤销自动补全',()=>choose({...info,text:raw,term:info.rawRange,fragment:true,suggestion:null}));
+      else if(suggestion) action(suggestion,'查看完整搭配',()=>choose({...info,raw:suggestion,text:suggestion,term:info.phrase,suggestion:null}));
     }
     const pick=e=>{
-      if (!s.pick || !e.isTrusted || !samePage(s) || e.target===panel) return;
-      if (e.type==='keyup' && !e.key.startsWith('Arrow')) return;
+      if(!s.pick||!e.isTrusted||!samePage(s)||e.target===panel) return;
+      if(e.type==='keyup'&&!e.key.startsWith('Arrow'))return;
+      clearTimeout(hoverTimer);
       s.dismiss();
       const sel=getSelection();
-      if (!sel?.rangeCount || sel.isCollapsed) return;
-      const range=sel.getRangeAt(0);
-      const container=range.commonAncestorContainer;
-      const parent=container.nodeType===1 ? container : container.parentElement;
-      if (!parent || parent.closest(excluded) || mine.has(parent) ||
-          [...parent.querySelectorAll(excluded)].some(n=>!mine.has(n) && range.intersectsNode(n))) return;
+      if(!sel?.rangeCount||sel.isCollapsed)return;
+      const range=sel.getRangeAt(0).cloneRange();
+      const parent=range.commonAncestorContainer.nodeType===1?range.commonAncestorContainer:range.commonAncestorContainer.parentElement;
+      if(!parent||parent.closest(excluded)||mine.has(parent)||
+          [...parent.querySelectorAll(excluded)].some(n=>!mine.has(n)&&range.intersectsNode(n)))return;
       const raw=sel.toString().trim().replace(/\s+/g,' ');
-      if (!/[a-z]/i.test(raw) || raw.length>4500) return;
-      let item;
-      for(let n=parent;n&&!item;n=n.parentElement) item=s.rendered.get(n);
-      const block=parent.closest('p,li,blockquote,h1,h2,h3,h4,td,div,article') || parent;
-      const source=original(block);
-      let sentence=raw,text=raw,suggestion;
-      if (range.startContainer.nodeType===3 && source.length<=12000) {
-        const before=document.createRange();
-        before.selectNodeContents(block);
-        before.setEnd(range.startContainer,range.startOffset);
-        const offset=before.toString().replace(/^\s+/,'').replace(/\s+/g,' ').length;
-        const pos=source.indexOf(raw,offset);
-        if(pos>=0) {
-          const part=new Intl.Segmenter('en',{granularity:'sentence'}).segment(source).containing(pos);
-          sentence=part?.segment.includes(raw)?part.segment.trim():source;
-          if (/^[a-z]+$/i.test(raw)) {
-            const left=source.slice(0,pos).match(/[a-z'-]+$/i)?.[0]||'';
-            const right=source.slice(pos+raw.length).match(/^[a-z'-]+/i)?.[0]||'';
-            text=left+raw+right;
-            suggestion=source.slice(pos).match(/^[a-z]+(?: (?:me|him|her|you|it|them|us))? (?:in to|out of|up|down|onto|on|off|in|out|back|over|away)\b/i)?.[0];
-          }
-        }
-      }
-      choose(raw,text,sentence,item,suggestion);
+      if(!/[a-z]/i.test(raw)||raw.length>4500)return;
+      choose({...context(range,raw),rawRange:range});
     };
-    for (const type of ['pointerup','keyup']) document.addEventListener(type,pick,{signal:s.events.signal});
-    s.switcher = button('切换原文和双语，出错时可重试','原文',()=>toggle(s));
+    function inspect(target,x,y){
+      if(!target?.isConnected||target===panel||target.closest(excluded)||!samePage(s))return;
+      const link=target.closest('a,button,[role=button],[role=link]');
+      let info;
+      if(link){
+        const text=original(link);
+        if(!/[a-z]/i.test(text)||text.length>300)return;
+        const term=new Range();term.selectNodeContents(link);
+        info={raw:text,text,sentence:text,term};
+      }else{
+        const r=document.caretRangeFromPoint(x,y);
+        const node=r?.startContainer;
+        if(node?.nodeType!==3||!target.contains(node)||node.parentElement.closest(excluded))return;
+        const part=new Intl.Segmenter('en',{granularity:'word'}).segment(node.data).containing(r.startOffset);
+        if(!part?.isWordLike||!/[a-z]/i.test(part.segment))return;
+        r.setStart(node,part.index);r.setEnd(node,part.index+part.segment.length);
+        const rect=r.getBoundingClientRect();
+        if(x<rect.left||x>rect.right||y<rect.top||y>rect.bottom)return;
+        info={...context(r,part.segment),rawRange:r};
+      }
+      if(hoverTarget===target&&hoverText===info.text&&s.selection?.text===info.text)return;
+      hoverTarget=target;hoverText=info.text;
+      choose(info,true);
+    }
+    function aim(e){
+      if(!e.isTrusted)return;
+      clearTimeout(hoverTimer);
+      pointed=[e.target,e.clientX,e.clientY];
+      if(e.buttons||e.target===panel||!(s.hover||(s.pick&&e.shiftKey)))return;
+      hoverTimer=setTimeout(()=>inspect(...pointed),400);
+    }
+    document.addEventListener('pointermove',aim,opt);
+    document.addEventListener('keydown',e=>{
+      if(e.isTrusted&&e.key==='Shift'&&!e.repeat&&s.pick&&pointed){
+        clearTimeout(hoverTimer);
+        hoverTimer=setTimeout(()=>inspect(...pointed),400);
+      }
+      if(e.key==='Escape'){clearTimeout(hoverTimer);s.dismiss();}
+    },opt);
+    document.addEventListener('keyup',e=>{if(e.key==='Shift')clearTimeout(hoverTimer);},opt);
+    window.addEventListener('blur',()=>{clearTimeout(hoverTimer);clearTimeout(autoTimer);},opt);
+    document.addEventListener('pointerdown',e=>{
+      clearTimeout(hoverTimer);
+      if(e.target!==panel) clearTimeout(autoTimer);
+    },{...opt,capture:true});
+    document.addEventListener('scroll',()=>{clearTimeout(hoverTimer);pointed=null;},{...opt,capture:true});
+    for(const type of ['pointerup','keyup']) document.addEventListener(type,pick,opt);
+    s.switcher=button('切换原文和双语，出错时可重试','原文',()=>toggle(s));
+    function toggleHover(){
+      clearTimeout(hoverTimer);
+      s.hover=!s.hover;
+      hover.setAttribute('aria-pressed',String(s.hover));
+      hover.textContent=s.hover?'指向中':'指向';
+      s.dismiss();
+    }
+    const hover=button('停留 400 毫秒取词。原文模式可能发送所指文字到当前云端引擎','指向',toggleHover);
+    async function notes(filter='page'){
+      s.dismiss();showCard();
+      const heading=document.createElement('strong');
+      preview.append(heading,document.createElement('br'));
+      heading.textContent='读取本机笔记…';
+      for(const [key,name] of [['page','本页'],['today','今日'],['recent','最近']]){
+        const b=action(name,'查看'+name+'收录的最近 30 个语境',()=>notes(key));
+        if(key!==filter){b.style.background='#343731';b.style.color='#fff5da';}
+      }
+      const r=await send({type:'recent',filter});
+      if(!heading.isConnected)return;
+      if(!r?.ok){heading.textContent='未连接笔记本，请检查本机组件';return;}
+      heading.textContent='笔记本 · 今日 '+r.today+' 条 · 共 '+r.total+' 项';
+      if(!r.items.length)preview.append('\n暂无收录');
+      for(const row of r.items){
+        const item=document.createElement('details'),summary=document.createElement('summary');
+        item.style.cssText='padding:9px 0;border-bottom:1px solid #ffffff28;cursor:pointer';
+        summary.style.color='#ffda92';
+        summary.textContent=row.title;
+        item.append(summary,[row.meaning,row.sentence,row.day].filter(Boolean).join('\n'));
+        preview.append(item);
+      }
+      action('学习中心 ↗','打开 SpeakNatural 复习网页笔记',openApp);
+      action('关闭','收起笔记本',s.dismiss);
+    }
+    button('查看本页、今日或最近收藏','笔记本',()=>notes());
+    const launch=button('打开 SpeakNatural，已有服务时复用当前版本','打开软件 ↗',()=>openApp(launch,'desktop'));
+    button('调整取词和阅读偏好','设置',()=>{
+      s.dismiss();showCard();
+      preview.append('阅读设置\n'+({local:'仅本地',follow:'智能',cloud:'仅云端'}[s.mode])+' · 引擎与站点缓存请在 Chrome 扩展图标中调整。\n');
+      action(s.hover?'关闭指向':'开启指向','停留 400 毫秒自动取词',toggleHover);
+      action('关闭','收起设置',s.dismiss);
+    });
     button('结束翻译并移除译文','×',end);
     root.append(box);
     document.body.append(panel);
@@ -520,7 +680,7 @@
   function schedule() {
     const s = session;
     if (!s || s.busy || s.error || document.hidden) return;
-    if (s.pick && s.queued && samePage(s)) {
+    if (s.queued && samePage(s)) {
       const next = s.queued;
       s.queued = null;
       return submit(s,[next.text],[],next);
@@ -619,8 +779,8 @@
           if (s.selection === selected) {
             const value = r.translations?.[0];
             selected.meaning = value || '';
-            selected.line.textContent = value || r.error || '没有译文，请重新划选';
-            if (selected.saved && value) selected.detail?.prepend(value+'\n');
+            if(value) selected.display();
+            else selected.line.textContent=r.error||'没有译文，请重新划选';
             if (value) {
               s.lookups.set(selected.text,value);
               if (s.lookups.size > 100) s.lookups.delete(s.lookups.keys().next().value);

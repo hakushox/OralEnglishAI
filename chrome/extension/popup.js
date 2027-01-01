@@ -19,7 +19,7 @@ async function init() {
   $('[id=go]').disabled = true;
   [tab] = await chrome.tabs.query({active:true,currentWindow:true});
   if (!/^https?:/.test(tab.url || '')) throw Error();
-  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['reader.js']});
+  await chrome.scripting.executeScript({target:{tabId:tab.id},files:['owl.js','reader.js']});
   status = await send('status');
   const key = 'navigation:' + new URL(tab.url).origin;
   const prefs = await chrome.storage.local.get(['mode',key]);
