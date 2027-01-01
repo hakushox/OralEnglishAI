@@ -105,6 +105,44 @@ class WidgetTests(unittest.TestCase):
         p.evaluate("toolbox.querySelector('details').open=true")
         self.assertEqual(p.evaluate("toolbox.querySelector('details a').hostname"),'example.org')
         self.assertEqual(p.evaluate("toolbox.querySelectorAll('details button').length"),2)
+    def test_online_reading(self):
+        p=self.page
+        p.wait_for_selector('footer a > span')
+        p.evaluate("""()=>{
+          action({action:'stop'},{id:'test'},()=>{});
+          action({action:'tools',mode:'follow'},{id:'test'},()=>{});
+          window.oldNotes=[{title:'lay out',meaning:'阐述',sentence:'Please lay out your plan.',day:'2027-01-01'}];
+          window.calls=[];
+          const send=chrome.runtime.sendMessage;
+          chrome.runtime.sendMessage=async m=>{
+            if(m.note.type!=='speech')return send(m);
+            calls.push(m.note);
+            return {audio:'SUQz',source:m.note.sentence?'Groq · Orpheus':'Edge TTS'};
+          };
+          window.AudioContext=class{
+            async resume(){}
+            async decodeAudioData(data){return data;}
+            createBufferSource(){return {connect(){},start(){this.onended();}};}
+          };
+        }""")
+        self.tool('单词本')
+        p.wait_for_function("toolbox.querySelector('details')")
+        self.tool('朗读')
+        p.wait_for_function("calls.length===1")
+        self.assertFalse(p.evaluate("calls[0].sentence"))
+        self.assertEqual(p.evaluate("calls[0].text"),'lay out')
+        p.evaluate("toolbox.querySelector('details').open=true")
+        x,y=p.evaluate("""()=>{
+          const b=toolbox.querySelector('details button');
+          b.scrollIntoView({block:'center'});
+          const r=b.getBoundingClientRect();
+          return [r.x+r.width/2,r.y+r.height/2];
+        }""")
+        p.mouse.click(x,y)
+        p.wait_for_function("calls.length===2")
+        self.assertTrue(p.evaluate("calls[1].sentence"))
+        self.assertEqual(p.evaluate("calls[1].text"),'Please lay out your plan.')
+
     def test_auto_permission(self):
         p=self.page
         folder=Path(__file__).parent/'extension'

@@ -71,7 +71,39 @@ class ReaderTests(unittest.TestCase):
                 return json.loads(out.read(size))
             self.assertGreater(len(frame()['chunk']+frame()['audio']),720000)
             create.side_effect=RuntimeError()
-            self.assertTrue(chrome_host.translate(dict(request,text='Another sentence.'),session)['device'])
+            with patch('web.tts.synthesize',return_value=(b'ID3'+bytes(150),[])) as edge:
+                other=dict(request,text='Another sentence.')
+                self.assertEqual(chrome_host.translate(other,session)['source'],'Edge TTS')
+                self.assertTrue(chrome_host.translate(other,session)['cached'])
+                edge.assert_awaited_once_with(other['text'])
+                self.assertEqual(create.call_count,2)
+
+    def test_edge_speech_routes(self):
+        from pathlib import Path
+        import tempfile
+        from web import runtime
+        with tempfile.TemporaryDirectory() as folder, patch.object(runtime,'SAVE_DIR',Path(folder)), \
+                patch.object(routing,'plan',return_value=((True,),'')) as plan, \
+                patch('web.credentials.vault') as vault, patch('web.credentials.revision') as rev, \
+                patch('web.tts.synthesize',return_value=(b'ID3'+bytes(150),[])) as edge:
+            word=dict(type='pronounce',text='lay out',mode='follow')
+            self.assertTrue(chrome_host.translate(word)['device'])
+            plan.return_value=((False,True),'')
+            self.assertTrue(chrome_host.translate(dict(word,mode='local'))['device'])
+            edge.assert_not_awaited()
+            self.assertEqual(chrome_host.translate(word)['source'],'Edge TTS')
+            self.assertTrue(chrome_host.translate(word)['cached'])
+            edge.assert_awaited_once_with(word['text'])
+            rev.assert_not_called()
+            rev.return_value=''
+            line=dict(word,type='speech',text='What happened?')
+            self.assertEqual(chrome_host.translate(line)['source'],'Edge TTS')
+            edge.return_value=(None,[])
+            self.assertTrue(chrome_host.translate(dict(line,text='Try again.'))['device'])
+            vault.assert_not_called()
+            plan.return_value=((True,),'')
+            self.assertTrue(chrome_host.translate(line)['device'])
+            self.assertEqual(edge.await_count,3)
 
     def test_message(self):
         payload = b'{"type":"ping"}'

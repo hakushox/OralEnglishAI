@@ -51,13 +51,13 @@ chrome.runtime.onMessage.addListener((m,s,reply)=>{
         reply(result);
         port.disconnect();
       };
-      const timer=setTimeout(()=>finish({}),24000);
+      const timer=setTimeout(()=>finish({}),27000);
       port.onDisconnect.addListener(()=>{void chrome.runtime.lastError;finish({});});
       port.onMessage.addListener(r=>{
         if(r.chunk){audio+=r.chunk;return;}
         finish({...r,audio:audio+(r.audio||'')});
       });
-      port.postMessage({type:'speech',text:data.text,mode:data.mode});
+      port.postMessage({type:data.sentence===false?'pronounce':'speech',text:data.text,mode:data.mode});
     }else if (data.type==='open'||data.type==='desktop') {
       chrome.runtime.sendNativeMessage(host,{type:data.type}).then(async r=>{
         if (Number.isInteger(r.port) && r.port>0 && r.port<65536)

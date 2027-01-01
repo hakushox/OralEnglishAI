@@ -5,7 +5,7 @@ function select(value) {
   for (const m of ['local','follow','cloud']) $('#'+m).setAttribute('aria-pressed',String(m === mode));
   $('#notice').textContent = mode === 'local'
     ? '只在本机翻译英文内容。请先启动 Ollama，无需打开 SpeakNatural 窗口。'
-    : !policy?.cloud ? '仅使用本机 Ollama。' + $('#cloud').title
+    : !policy?.cloud ? '翻译使用本机 Ollama。' + $('#cloud').title
     : mode === 'cloud' || !policy.localFallback ? '附近英文将发送至已启用的云端，失败时停止。'
     : '按桌面端策略翻译，附近英文可能发送至已启用的云端。敏感页面请选择仅本地。';
   const active=status&&!status.paused;
@@ -14,8 +14,7 @@ function select(value) {
 
 }
 async function send(action) {
-  const effective = mode === 'follow' && !policy?.cloud ? 'local' : mode;
-  return chrome.tabs.sendMessage(tab.id, {action,mode:effective}, {frameId:0});
+  return chrome.tabs.sendMessage(tab.id, {action,mode}, {frameId:0});
 }
 const origins=['https://*/*','http://*/*'];
 const autoId='reading-owl';

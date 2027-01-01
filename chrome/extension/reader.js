@@ -637,7 +637,7 @@
         if(entry.expanded){append();lookup();}else display();
         hideLater();
       });
-      if(text.length<300 && window.speechSynthesis) speaker(text,false);
+      if(text.length<300) speaker(text,false,/[.!?]$/.test(text)||classify(text)==='语料');
       if(text!==raw) action('保留原选区','撤销自动补全',()=>choose({...info,text:raw,term:info.rawRange,fragment:true,suggestion:null}));
     }
     const pick=e=>{
@@ -708,8 +708,9 @@
     let audioContext,playing;
     s.events.signal.addEventListener('abort',()=>audioContext?.close().catch(()=>{}),{once:true});
     function speaker(text,compact=true,sentence=false){
-      const cloud=sentence&&s.mode!=='local'&&text.length<=200;
-      const b=action('朗读',cloud?'允许云端且启用 Groq 时用 Orpheus 朗读此句，否则使用设备语音':'用设备英语语音朗读',async btn=>{
+      const cloud=s.mode!=='local'&&!s.cloudBlocked&&text.length<=1200;
+      const tip=sentence&&text.length<=200?'优先用已启用的 Groq，其次用 Edge TTS，失败时使用设备语音':'用 Edge TTS 联网朗读，失败时使用设备语音';
+      const b=action('朗读',cloud?tip:'用设备英语语音朗读',async btn=>{
         if(playing){
           const old=playing;
           playing=null;
@@ -728,7 +729,7 @@
           try{
             audioContext??=new AudioContext();
             await audioContext.resume();
-            const r=await send({type:'speech',text,mode:s.mode});
+            const r=await send({type:'speech',text,mode:s.mode,sentence});
             if(r?.cloudBlocked)s.cloudBlocked=true;
             if(playing!==job||!btn.isConnected)return finish('朗读');
             if(r?.audio){
@@ -739,14 +740,14 @@
               source.onended=()=>finish('朗读');
               job.stop=()=>source.stop();
               btn.textContent='停止';
-              btn.title=r.cached?'Groq · 本机缓存':'Groq · Orpheus';
+              btn.title=btn.dataset.tip=(r.source||'Groq · Orpheus')+(r.cached?' · 本机缓存':'');
               source.start();
               return;
             }
           }catch{}
         }
         if(playing!==job||!btn.isConnected)return finish('朗读');
-        btn.title='设备英语语音';
+        btn.title=btn.dataset.tip='设备英语语音';
         const synth=window.speechSynthesis;
         try{
           if(!synth)throw Error();
@@ -822,7 +823,7 @@
       for(const row of r.items){
         const item=document.createElement('details'),summary=document.createElement('summary');
         item.style.cssText='padding:9px 0;border-bottom:1px solid #ffffff28;cursor:pointer';
-        const read=speaker(row.title,true,row.kind==='句型'||/[.!?]$/.test(row.title));
+        const read=speaker(row.title,true,['句型','语料'].includes(row.kind)||/[.!?]$/.test(row.title));
         summary.style.cssText='list-style:none;cursor:pointer;padding-right:60px';
         const date=document.createElement('small');
         date.style.cssText='font:10px system-ui;color:#a1a499;display:block;margin-top:6px';
